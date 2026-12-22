@@ -12,6 +12,9 @@ const envSchema = z.object({
   CLIENT_URL: z.string().url().default("http://localhost:3000"),
   // Optional comma-separated list, e.g. "http://localhost:3000,https://app.example.com"
   ALLOWED_ORIGINS: z.string().optional(),
+  BETTER_AUTH_SECRET: z.string().min(16, "BETTER_AUTH_SECRET is required"),
+  BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),
+  BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -24,7 +27,7 @@ if (!parsed.success) {
   throw new Error(`Invalid environment configuration: ${issues}`);
 }
 
-const parseAllowedOrigins = (value?: string): string[] => {
+const parseOrigins = (value?: string): string[] => {
   if (!value) return [];
   return value
     .split(",")
@@ -32,8 +35,10 @@ const parseAllowedOrigins = (value?: string): string[] => {
     .filter(Boolean);
 };
 
-const allowedOrigins = parseAllowedOrigins(parsed.data.ALLOWED_ORIGINS);
+const allowedOrigins = parseOrigins(parsed.data.ALLOWED_ORIGINS);
+const trustedOrigins = parseOrigins(parsed.data.BETTER_AUTH_TRUSTED_ORIGINS);
 const origins = allowedOrigins.length > 0 ? allowedOrigins : [parsed.data.CLIENT_URL];
+const authTrustedOrigins = trustedOrigins.length > 0 ? trustedOrigins : origins;
 
 export const env = {
   nodeEnv: parsed.data.NODE_ENV,
@@ -42,4 +47,7 @@ export const env = {
   dbName: parsed.data.DB_NAME,
   clientUrl: parsed.data.CLIENT_URL,
   allowedOrigins: origins,
+  betterAuthSecret: parsed.data.BETTER_AUTH_SECRET,
+  betterAuthUrl: parsed.data.BETTER_AUTH_URL,
+  betterAuthTrustedOrigins: authTrustedOrigins,
 };

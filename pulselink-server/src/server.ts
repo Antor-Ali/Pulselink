@@ -2,12 +2,15 @@
 import app from "./app";
 import { env } from "./config";
 import { connectDB, disconnectDB } from "./config/db";
+import { initAuth } from "./modules/auth/auth";
 
 let server: Server | undefined;
 
 const startServer = async () => {
   try {
     await connectDB();
+    // Initialize Better Auth after MongoDB is connected (reuses Mongoose connection).
+    initAuth();
 
     server = app.listen(env.port, () => {
       console.log(
