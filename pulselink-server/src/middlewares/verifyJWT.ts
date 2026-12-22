@@ -1,8 +1,8 @@
 ﻿import type { NextFunction, Request, Response } from "express";
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import mongoose from "mongoose";
 import { AppError } from "../utils/AppError";
 import { env } from "../config";
+import { verifyJwt as localVerifyJwt } from "../lib/jwt";
 
 export type AuthJwtPayload = {
   id: string;
@@ -18,8 +18,6 @@ declare module "express-serve-static-core" {
     authUser?: AuthJwtPayload;
   }
 }
-
-const jwks = createRemoteJWKSet(new URL(`${env.betterAuthUrl}/api/auth/jwks`));
 
 const getBearerToken = (req: Request): string | null => {
   const header = req.headers.authorization;
@@ -64,32 +62,29 @@ export const verifyJWT = async (req: Request, _res: Response, next: NextFunction
       throw new AppError(401, "Unauthorized: authentication required");
     }
 
-    const { payload } = await jwtVerify(token, jwks, {
-      issuer: env.betterAuthUrl,
-      audience: env.betterAuthUrl,
-    });
-
-    const id =
-      typeof payload.id === "string"
-        ? payload.id
-        : typeof payload.sub === "string"
-          ? payload.sub
-          : null;
-
-    if (!id) {
-      throw new AppError(401, "Unauthorized: invalid authentication token");
+    const payload = await localVerifyJwt(token);
+    if (!payload || !payload.id) {
+      throw new AppError(401, "Unauthorized: invalid or expired authentication token");
     }
 
     // Read role/status from the database so role changes and blocks take effect immediately.
-    const user = await getActiveUser(id);
+    const user = await getUserCollection().findOne(buildIdFilter(payload.id), {
+      projection: { password: 0 },
+    });
+    if (!user) {
+      throw new AppError(401, "Unauthorized: user no longer exists.");
+    }
+    if (user.status === "blocked") {
+      throw new AppError(403, "Account is blocked. Please contact support.");
+    }
 
     req.authUser = {
-      id,
-      sub: typeof payload.sub === "string" ? payload.sub : undefined,
+      id: payload.id,
+      sub: payload.id,
       email: typeof user.email === "string" ? user.email : undefined,
       name: typeof user.name === "string" ? user.name : undefined,
       role: user.role === "admin" || user.role === "volunteer" ? user.role : "donor",
-      status: "active",
+      status: user.status as "active" | "blocked",
     };
 
     next();
