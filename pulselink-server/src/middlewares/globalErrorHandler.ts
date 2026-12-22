@@ -27,15 +27,21 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     statusCode = err.statusCode;
     message = err.message;
     errorSources = [{ path: "", message: err.message }];
+  } else if (err instanceof SyntaxError && "body" in err) {
+    // Malformed JSON payload
+    statusCode = 400;
+    message = "Invalid JSON request body";
+    errorSources = [{ path: "", message }];
   } else if (err instanceof Error) {
-    message = err.message;
-    errorSources = [{ path: "", message: err.message }];
+    // In production, avoid leaking unexpected internal error details.
+    message = env.nodeEnv === "production" ? "Internal server error" : err.message;
+    errorSources = [{ path: "", message }];
   }
 
   res.status(statusCode).json({
     success: false,
     message,
     errorSources,
-    stack: env.nodeEnv === "development" ? err?.stack : null,
+    stack: env.nodeEnv === "development" && err instanceof Error ? err.stack : null,
   });
 };

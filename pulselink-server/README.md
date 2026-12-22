@@ -11,10 +11,10 @@ npm run dev
 
 The API starts on `http://localhost:5000` by default.
 
-## Endpoints (Phase 02)
+## Endpoints (Phase 03)
 
-- `GET /` - welcome message
-- `GET /api/health` - health check (no database required)
+- `GET /` - API welcome/liveness message
+- `GET /api/health` - readiness check (reports MongoDB connection state)
 
 ## Scripts
 
@@ -25,4 +25,14 @@ The API starts on `http://localhost:5000` by default.
 
 ## Environment variables
 
-Copy `.env.example` to `.env` and adjust values for local development.
+Copy `.env.example` to `.env` and configure local values.
+
+Required for Phase 03:
+
+- `MONGODB_URI` - MongoDB connection string
+- `DB_NAME` - database name
+- `PORT` - API port
+- `CLIENT_URL` - frontend origin for CORS
+- `ALLOWED_ORIGINS` (optional) - comma-separated extra allowed origins
+
+The server will validate environment variables at startup and will only start listening after a successful MongoDB connection.
