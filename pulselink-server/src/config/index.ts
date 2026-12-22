@@ -15,8 +15,18 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(16, "BETTER_AUTH_SECRET is required"),
   BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),
   BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
-  // Optional: server-side only. Never expose to frontend. Empty string treated as missing.
+// Optional: server-side only. Never expose to frontend. Empty string treated as missing.
   IMAGEBB_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
+  // Stripe (optional). When no secret key is present and demo payments are enabled,
+  // the server records a successful demo funding so the workflow can be tested.
+  STRIPE_SECRET_KEY: z.string().trim().min(1).optional().or(z.literal("")),
+  STRIPE_WEBHOOK_SECRET: z.string().trim().min(1).optional().or(z.literal("")),
+  PAYMENT_DEMO: z.enum(["true", "false"]).default("true"),
+  APP_URL: z.string().url().optional(),
+  // Optional AI provider (OpenAI-compatible chat completions endpoint).
+  AI_API_URL: z.string().url().optional(),
+  AI_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
+  AI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -52,5 +62,12 @@ export const env = {
   betterAuthSecret: parsed.data.BETTER_AUTH_SECRET,
   betterAuthUrl: parsed.data.BETTER_AUTH_URL,
   betterAuthTrustedOrigins: authTrustedOrigins,
-  imagebbApiKey: parsed.data.IMAGEBB_API_KEY || undefined,
+imagebbApiKey: parsed.data.IMAGEBB_API_KEY || undefined,
+  stripeSecretKey: parsed.data.STRIPE_SECRET_KEY || undefined,
+  stripeWebhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET || undefined,
+  paymentDemo: parsed.data.PAYMENT_DEMO === "true",
+  appUrl: parsed.data.APP_URL || parsed.data.CLIENT_URL,
+  aiApiUrl: parsed.data.AI_API_URL,
+  aiApiKey: parsed.data.AI_API_KEY || undefined,
+  aiModel: parsed.data.AI_MODEL,
 };

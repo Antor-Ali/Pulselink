@@ -7,6 +7,7 @@ import { globalErrorHandler } from "./middlewares/globalErrorHandler";
 import { notFound } from "./middlewares/notFound";
 import { getAuth } from "./modules/auth/auth";
 import { apiRoutes } from "./routes";
+import { fundingWebhookHandler } from "./modules/funding/funding.controller";
 import { sendResponse } from "./utils/sendResponse";
 
 const app: Application = express();
@@ -27,6 +28,9 @@ app.all("/api/auth/*splat", (req, res, next) => {
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+// Stripe webhook needs the raw request body for signature verification.
+app.post("/api/fundings/webhook", express.raw({ type: "application/json" }), fundingWebhookHandler);
 
 // Liveness/welcome endpoint. This confirms the API process is running.
 app.get("/", (_req: Request, res: Response) => {

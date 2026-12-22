@@ -4,6 +4,10 @@ import { getDbStatus } from "../config/db";
 import { sendResponse } from "../utils/sendResponse";
 import { userRoutes } from "../modules/user/user.route";
 import { donationRequestRoutes } from "../modules/donation-request/donationRequest.route";
+import { fundingRoutes } from "../modules/funding/funding.route";
+import { statsRoutes } from "../modules/stats/stats.route";
+import { chatbotRoutes } from "../modules/chatbot/chatbot.route";
+import { contactRoutes } from "../modules/contact/contact.route";
 
 const router = Router();
 
@@ -32,5 +36,9 @@ router.get("/health", (_req: Request, res: Response) => {
 
 router.use("/users", userRoutes);
 router.use("/donation-requests", donationRequestRoutes);
+router.use("/fundings", fundingRoutes);
+router.use("/stats", statsRoutes);
+router.use("/chatbot", chatbotRoutes);
+router.use("/contact", contactRoutes);
 
 export const apiRoutes = router;
