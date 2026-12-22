@@ -48,12 +48,14 @@ export default function Home() {
                   </p>
                   <p className="text-sm text-muted-foreground">{session.user.email}</p>
                 </div>
-                <button
-                  onClick={handleLogout}
-                  className="inline-flex rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-accent"
-                >
-                  Log out
-                </button>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <Link href="/profile" className="inline-flex items-center justify-center rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-accent">
+                    My profile
+                  </Link>
+                  <button onClick={handleLogout} className="inline-flex items-center justify-center rounded-xl border border-primary px-5 py-2.5 text-sm font-semibold text-primary transition hover:bg-secondary">
+                    Log out
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="mt-3 space-y-4">
@@ -61,16 +63,10 @@ export default function Home() {
                   You are not signed in yet. Create an account or log in to continue.
                 </p>
                 <div className="flex flex-col gap-3 sm:flex-row">
-                  <Link
-                    href="/register"
-                    className="inline-flex items-center justify-center rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-accent"
-                  >
+                  <Link href="/register" className="inline-flex items-center justify-center rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-accent">
                     Create account
                   </Link>
-                  <Link
-                    href="/login"
-                    className="inline-flex items-center justify-center rounded-xl border border-primary px-5 py-2.5 text-sm font-semibold text-primary transition hover:bg-secondary"
-                  >
+                  <Link href="/login" className="inline-flex items-center justify-center rounded-xl border border-primary px-5 py-2.5 text-sm font-semibold text-primary transition hover:bg-secondary">
                     Log in
                   </Link>
                 </div>
@@ -79,8 +75,7 @@ export default function Home() {
           </div>
 
           <p className="mt-8 text-sm text-muted-foreground">
-            Frontend authentication foundation is active. Profile, donor details, and dashboards
-            will be added in later phases.
+            Authentication and donor profile foundation are active. Dashboards and donation requests will be added in later phases.
           </p>
         </div>
       </div>
