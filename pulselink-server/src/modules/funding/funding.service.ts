@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { AppError } from "../../utils/AppError";
 import { env } from "../../config";
+import { sslcommerz, isSslcommerzConfigured } from "../../config/sslcommerz";
 import { FundingModel, type Funding } from "./funding.model";
 import { type CreateFundingInput } from "./funding.validation";
 
@@ -14,8 +15,22 @@ type FundingDto = {
   status: Funding["status"];
   provider: Funding["provider"];
   transactionId?: string | null;
+  sessionKey?: string | null;
+  paidAt?: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type SslcommerzPaymentResult = {
+  status: "success" | "failed" | "canceled" | "ignored";
+  updated: boolean;
+  validation?: Record<string, unknown>;
+};
+
+export type SslcommerzIpnResult = {
+  received: boolean;
+  updated?: boolean;
+  status?: "success" | "failed" | "ignored";
 };
 
 const getUserCollection = () => {
@@ -42,6 +57,8 @@ const toDto = (doc: Funding): FundingDto => ({
   status: doc.status,
   provider: doc.provider,
   transactionId: doc.transactionId ?? null,
+  sessionKey: doc.sessionKey ?? null,
+  paidAt: doc.paidAt ? new Date(doc.paidAt).toISOString() : null,
   createdAt: new Date(doc.createdAt).toISOString(),
   updatedAt: new Date(doc.updatedAt).toISOString(),
 });
@@ -53,7 +70,8 @@ const getUser = async (userId: string) => {
   return user;
 };
 
-const createDemoFunding = async (userId: string, user: Record<string, unknown>, amount: number): Promise<FundingCreationResult> => {
+const createDemoFunding = async (userId: string, user: Record<string, unknown>, amount: number) => {
+  const transactionId = `DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const doc = await FundingModel.create({
     userId,
     userName: typeof user.name === "string" ? user.name : "PulseLink supporter",
@@ -62,9 +80,101 @@ const createDemoFunding = async (userId: string, user: Record<string, unknown>, 
     currency: "BDT",
     status: "success",
     provider: "demo",
-    transactionId: `DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    transactionId,
+    paidAt: new Date(),
   });
   return { funding: toDto(doc.toObject() as Funding), demo: true };
+};
+
+const createSslcommerzSession = async (fundingId: string, amount: number, user: Record<string, unknown>) => {
+  if (!isSslcommerzConfigured()) {
+    throw new AppError(503, "SSLcommerz is not configured on the server.");
+  }
+
+  const body = new URLSearchParams();
+  body.set("store_id", sslcommerz.storeId);
+  body.set("store_passwd", sslcommerz.storePassword);
+  body.set("total_amount", String(Math.round(amount)));
+  body.set("currency", "BDT");
+  body.set("tran_id", fundingId);
+  body.set("success_url", sslcommerz.successUrl);
+  body.set("fail_url", sslcommerz.failUrl);
+  body.set("cancel_url", sslcommerz.cancelUrl);
+  body.set("ipn_url", sslcommerz.ipnUrl);
+  body.set("cus_name", typeof user.name === "string" ? user.name : "PulseLink supporter");
+  body.set("cus_email", typeof user.email === "string" ? user.email : "");
+  body.set("cus_add1", "Dhaka");
+  body.set("cus_city", "Dhaka");
+  body.set("cus_postcode", "1200");
+  body.set("cus_country", "Bangladesh");
+  body.set("cus_phone", "01700000000");
+  body.set("shipping_method", "NO");
+  body.set("product_name", "PulseLink community funding");
+  body.set("product_category", "donation");
+  body.set("product_profile", "general");
+  body.set("value_a", fundingId);
+  body.set("value_b", "");
+  body.set("value_c", "");
+  body.set("value_d", "");
+
+  const response = await fetch(sslcommerz.gatewayUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+  const text = await response.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    for (const pair of text.split("&")) {
+      const [k, v] = pair.split("=");
+      if (k !== undefined) data[k] = v ?? "";
+    }
+  }
+
+  const sessionKey =
+    typeof data.sessionkey === "string"
+      ? data.sessionkey
+      : typeof data.session_key === "string"
+        ? data.session_key
+        : "";
+  const gatewayPageUrl =
+    typeof data.GatewayPageURL === "string"
+      ? data.GatewayPageURL
+      : typeof data.gatewaypageurl === "string"
+        ? data.gatewaypageurl
+        : "";
+
+  if (!sessionKey || !gatewayPageUrl) {
+    throw new AppError(502, "SSLcommerz session could not be created.");
+  }
+
+  return { sessionKey, gatewayPageUrl };
+};
+
+const validateSslcommerzTransaction = async (valId: string): Promise<Record<string, unknown>> => {
+  const body = new URLSearchParams();
+  body.set("val_id", valId);
+  body.set("store_id", sslcommerz.storeId);
+  body.set("store_passwd", sslcommerz.storePassword);
+  body.set("v", "1");
+  body.set("format", "json");
+
+  const response = await fetch(`${sslcommerz.validationUrl}?${body.toString()}`, { method: "GET" });
+  const text = await response.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    data = {};
+  }
+
+  if (data.status !== "VALID") {
+    throw new AppError(400, `SSLcommerz validation failed: ${String(data.status ?? "")}`);
+  }
+  return data;
 };
 
 export type FundingCreationResult = {
@@ -73,69 +183,47 @@ export type FundingCreationResult = {
   demo: boolean;
 };
 
-const createStripeCheckoutSession = async (fundingId: string, amount: number) => {
-  const body = new URLSearchParams();
-  body.set("mode", "payment");
-  body.set("line_items[0][quantity]", "1");
-  body.set("line_items[0][price_data][currency]", "bdt");
-  body.set("line_items[0][price_data][unit_amount]", String(Math.round(amount * 100)));
-  body.set("line_items[0][price_data][product_data][name]", "PulseLink community funding");
-  body.set("success_url", `${env.appUrl}/dashboard/funding?payment=success&funding_id=${encodeURIComponent(fundingId)}`);
-  body.set("cancel_url", `${env.appUrl}/dashboard/funding?payment=cancelled`);
-  body.set("metadata[fundingId]", fundingId);
-  body.set("client_reference_id", fundingId);
-
-  const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.stripeSecretKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body,
-  });
-
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new AppError(502, `Stripe checkout could not be created. ${detail}`.slice(0, 300));
-  }
-
-  const session = (await response.json()) as { id?: string; url?: string; payment_intent?: string };
-  if (!session.url) throw new AppError(502, "Stripe did not return a checkout URL.");
-  return session;
-};
-
 export const fundingService = {
   async create(userId: string, payload: CreateFundingInput): Promise<FundingCreationResult> {
     const user = await getUser(userId);
     const amount = Math.round((payload.amount + Number.EPSILON) * 100) / 100;
-
-    if (!env.stripeSecretKey) {
-      if (!env.paymentDemo) {
-        throw new AppError(503, "Payments are not configured. Please contact support.");
-      }
-      const resolvedUserId = typeof user.id === "string" ? user.id : String(user._id ?? userId);
-      return createDemoFunding(resolvedUserId, user, amount);
-    }
+    const resolvedUserId = typeof user.id === "string" ? user.id : String(user._id ?? userId);
 
     const funding = await FundingModel.create({
-      userId,
+      userId: resolvedUserId,
       userName: typeof user.name === "string" ? user.name : "PulseLink supporter",
       userEmail: typeof user.email === "string" ? user.email : "",
       amount,
       currency: "BDT",
       status: "pending",
-      provider: "stripe",
+      provider: env.paymentDemo || !isSslcommerzConfigured() ? "demo" : "sslcommerz",
     });
 
-    try {
-      const session = await createStripeCheckoutSession(String(funding._id), amount);
+    if (env.paymentDemo || !isSslcommerzConfigured()) {
       await FundingModel.updateOne(
         { _id: funding._id },
-        { $set: { checkoutSessionId: session.id, transactionId: session.payment_intent ?? session.id } },
+        {
+          $set: {
+            status: "success",
+            provider: "demo",
+            transactionId: `DEMO-${Date.now()}`,
+            paidAt: new Date(),
+          },
+        },
+      );
+      const doc = await FundingModel.findById(funding._id);
+      return { funding: toDto(doc!.toObject() as Funding), demo: true };
+    }
+
+    try {
+      const { gatewayPageUrl } = await createSslcommerzSession(String(funding._id), amount, user);
+      await FundingModel.updateOne(
+        { _id: funding._id },
+        { $set: { sessionKey: String(funding._id), transactionId: String(funding._id) } },
       );
       return {
         funding: toDto(funding.toObject() as Funding),
-        checkoutUrl: session.url,
+        checkoutUrl: gatewayPageUrl,
         demo: false,
       };
     } catch (error) {
@@ -157,48 +245,84 @@ export const fundingService = {
     return { total: result?.total ?? 0, count: result?.count ?? 0 };
   },
 
-  async markSuccess(fundingId: string, transactionId?: string, sessionId?: string) {
+  async markSuccess(fundingId: string, transactionId?: string, gatewayResponse?: Record<string, unknown>) {
     const result = await FundingModel.updateOne(
       { _id: fundingId, status: "pending" },
       {
         $set: {
           status: "success",
-          provider: "stripe",
-          transactionId: transactionId ?? sessionId ?? null,
+          transactionId: transactionId ?? null,
+          gatewayResponse: gatewayResponse ? JSON.stringify(gatewayResponse) : null,
+          paidAt: new Date(),
           updatedAt: new Date(),
         },
       },
     );
     return result.modifiedCount > 0;
   },
-};
 
-export type StripeCheckoutSession = {
-  id?: string;
-  payment_status?: string;
-  payment_intent?: string;
-  metadata?: Record<string, string>;
-};
+  async markFailed(fundingId: string, transactionId?: string, gatewayResponse?: Record<string, unknown>) {
+    const result = await FundingModel.updateOne(
+      { _id: fundingId, status: { $in: ["pending", "success"] } },
+      {
+        $set: {
+          status: "failed",
+          transactionId: transactionId ?? null,
+          gatewayResponse: gatewayResponse ? JSON.stringify(gatewayResponse) : null,
+          updatedAt: new Date(),
+        },
+      },
+    );
+    return result.modifiedCount > 0;
+  },
 
-export type StripeCheckoutEvent = {
-  type?: string;
-  data?: { object?: StripeCheckoutSession };
-};
+  async handleSslcommerzPayment(params: {
+    status: "success" | "fail" | "cancel";
+    valId?: string;
+    tranId?: string;
+    amount?: string;
+    currency?: string;
+    storeAmount?: string;
+    cardType?: string;
+    bankTranId?: string;
+    riskTitle?: string;
+    riskLevel?: string;
+    [key: string]: unknown;
+  }): Promise<SslcommerzPaymentResult> {
+    if (params.status === "success" && params.valId) {
+      const validation = await validateSslcommerzTransaction(String(params.valId));
+      const tranId = String(params.tranId || validation.tran_id || params.valId);
+      const updated = await fundingService.markSuccess(tranId, String(validation.bank_tran_id || ""), validation);
+      return { status: "success", updated, validation };
+    }
 
-export const handleStripeCheckoutEvent = async (event: StripeCheckoutEvent) => {
-  const type = event?.type;
-  if (type !== "checkout.session.completed" && type !== "checkout.session.async_payment_succeeded") {
-    return { received: true, ignored: true };
-  }
+    if (params.status === "fail") {
+      const updated = await fundingService.markFailed(String(params.tranId || ""), String(params.bankTranId || ""), params);
+      return { status: "failed", updated };
+    }
 
-  const session = event.data?.object;
-  if (!session) return { received: true, ignored: true };
-  if (session.payment_status && session.payment_status !== "paid") return { received: true, ignored: true };
+    if (params.status === "cancel") {
+      const updated = await fundingService.markFailed(String(params.tranId || ""), undefined, params);
+      return { status: "canceled", updated };
+    }
 
-  const fundingId = session.metadata?.fundingId;
-  if (!fundingId) return { received: true, ignored: true };
+    return { status: "ignored", updated: false };
+  },
 
-  const transactionId = session.payment_intent ?? session.id;
-  const updated = await fundingService.markSuccess(fundingId, transactionId, session.id);
-  return { received: true, updated };
+  async handleSslcommerzIpn(body: Record<string, unknown>): Promise<SslcommerzIpnResult> {
+    const status = String(body.status ?? "");
+    const tranId = String(body.tran_id ?? "");
+
+    if (status === "VALID") {
+      const updated = await fundingService.markSuccess(tranId, String(body.bank_tran_id ?? ""), body);
+      return { received: true, updated, status: "success" };
+    }
+
+    if (status === "FAILED" || status === "CANCELLED") {
+      const updated = await fundingService.markFailed(tranId, String(body.bank_tran_id ?? ""), body);
+      return { received: true, updated, status: "failed" };
+    }
+
+    return { received: true, status: "ignored" };
+  },
 };

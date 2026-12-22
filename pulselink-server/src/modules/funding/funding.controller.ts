@@ -1,13 +1,12 @@
-import crypto from "crypto";
 import type { Request, Response } from "express";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { AppError } from "../../utils/AppError";
 import { env } from "../../config";
 import { createFundingSchema } from "./funding.validation";
-import { fundingService, handleStripeCheckoutEvent, type StripeCheckoutEvent } from "./funding.service";
+import { fundingService } from "./funding.service";
 
-export const createFunding = catchAsync(async (req: Request, res: Response) => {
+export const initFunding = catchAsync(async (req: Request, res: Response) => {
   if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
 
   const parsed = createFundingSchema.safeParse(req.body);
@@ -22,7 +21,7 @@ export const createFunding = catchAsync(async (req: Request, res: Response) => {
     success: true,
     message: result.demo
       ? "Demo funding recorded successfully"
-      : "Funding created. Complete the checkout to confirm your donation.",
+      : "Funding initialized. Complete the SSLcommerz payment to confirm your donation.",
     data: result,
   });
 });
@@ -39,47 +38,56 @@ export const listFundings = catchAsync(async (_req: Request, res: Response) => {
   });
 });
 
-const verifyStripeSignature = (raw: Buffer, header: string, secret: string) => {
-  const parts = new Map<string, string>();
-  for (const piece of header.split(",")) {
-    const [key, value] = piece.split("=");
-    if (key === "t" || key === "v1") parts.set(key, value ?? "");
-  }
-  const timestamp = parts.get("t");
-  const signature = parts.get("v1");
-  if (!timestamp || !signature) return false;
-
-  const expected = crypto.createHmac("sha256", secret).update(`${timestamp}.`).update(raw).digest("hex");
-  const valid = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
-  const withinTolerance = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
-  return valid && withinTolerance;
+const toClientUrl = (payment: "success" | "failed" | "canceled") => {
+  return `${env.clientUrl}/dashboard/funding?payment=${payment}`;
 };
 
-export const fundingWebhookHandler = catchAsync(async (req: Request, res: Response) => {
-  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
-  const signature = req.headers["stripe-signature"];
-  const secret = env.stripeWebhookSecret;
+export const fundingSuccess = catchAsync(async (req: Request, res: Response) => {
+  const valId = (req.query.val_id ?? req.body.val_id) as string | undefined;
+  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
 
-  if (secret) {
-    if (!signature || typeof signature !== "string" || !verifyStripeSignature(raw, signature, secret)) {
-      throw new AppError(400, "Invalid Stripe webhook signature.");
-    }
-  } else if (env.nodeEnv === "production") {
-    throw new AppError(503, "Stripe webhook secret is not configured.");
+  if (valId) {
+    await fundingService.handleSslcommerzPayment({
+      status: "success",
+      valId,
+      tranId,
+      amount: (req.query.amount ?? req.body.amount) as string | undefined,
+      currency: (req.query.currency ?? req.body.currency) as string | undefined,
+      storeAmount: (req.query.store_amount ?? req.body.store_amount) as string | undefined,
+      cardType: (req.query.card_type ?? req.body.card_type) as string | undefined,
+      bankTranId: (req.query.bank_tran_id ?? req.body.bank_tran_id) as string | undefined,
+    });
+  } else if (tranId) {
+    await fundingService.handleSslcommerzPayment({ status: "success", tranId });
   }
 
-  let event: StripeCheckoutEvent;
-  try {
-    event = JSON.parse(raw.toString("utf8")) as typeof event;
-  } catch {
-    throw new AppError(400, "Invalid webhook payload.");
-  }
+  res.redirect(toClientUrl("success"));
+});
 
-  const result = await handleStripeCheckoutEvent(event);
+export const fundingFail = catchAsync(async (req: Request, res: Response) => {
+  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
+  await fundingService.handleSslcommerzPayment({
+    status: "fail",
+    tranId,
+    bankTranId: (req.query.bank_tran_id ?? req.body.bank_tran_id) as string | undefined,
+    ...req.query,
+    ...req.body,
+  });
+  res.redirect(toClientUrl("failed"));
+});
+
+export const fundingCancel = catchAsync(async (req: Request, res: Response) => {
+  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
+  await fundingService.handleSslcommerzPayment({ status: "cancel", tranId });
+  res.redirect(toClientUrl("canceled"));
+});
+
+export const fundingIpn = catchAsync(async (req: Request, res: Response) => {
+  const result = await fundingService.handleSslcommerzIpn(req.body as Record<string, unknown>);
   sendResponse(res, {
     statusCode: 200,
     success: true,
-    message: "Stripe webhook received",
+    message: "SSLcommerz IPN processed",
     data: result,
   });
 });

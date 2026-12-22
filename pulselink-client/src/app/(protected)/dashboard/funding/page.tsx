@@ -90,7 +90,7 @@ export default function FundingPage() {
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              In demo mode the checkout completes immediately. In production this opens Stripe Checkout.
+              In demo mode the checkout completes immediately. In production this opens the SSLcommerz payment page.
             </p>
             <button
               type="submit"

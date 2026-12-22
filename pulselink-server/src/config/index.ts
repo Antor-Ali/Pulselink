@@ -17,16 +17,22 @@ const envSchema = z.object({
   BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
 // Optional: server-side only. Never expose to frontend. Empty string treated as missing.
   IMAGEBB_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
-  // Stripe (optional). When no secret key is present and demo payments are enabled,
-  // the server records a successful demo funding so the workflow can be tested.
-  STRIPE_SECRET_KEY: z.string().trim().min(1).optional().or(z.literal("")),
-  STRIPE_WEBHOOK_SECRET: z.string().trim().min(1).optional().or(z.literal("")),
+  // Payment demo fallback (used when SSLcommerz keys are not configured).
   PAYMENT_DEMO: z.enum(["true", "false"]).default("true"),
   APP_URL: z.string().url().optional(),
   // Optional AI provider (OpenAI-compatible chat completions endpoint).
   AI_API_URL: z.string().url().optional(),
   AI_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
   AI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
+
+  // SSLcommerz (required for funding; Stripe is not used).
+  SSLCOMMERZ_STORE_ID: z.string().trim().min(1).optional().or(z.literal("")),
+  SSLCOMMERZ_STORE_PASSWORD: z.string().trim().min(1).optional().or(z.literal("")),
+  SSLCOMMERZ_IS_LIVE: z.enum(["true", "false"]).default("false"),
+  SSLCOMMERZ_SUCCESS_URL: z.string().url().optional().or(z.literal("")),
+  SSLCOMMERZ_FAIL_URL: z.string().url().optional().or(z.literal("")),
+  SSLCOMMERZ_CANCEL_URL: z.string().url().optional().or(z.literal("")),
+  SSLCOMMERZ_IPN_URL: z.string().url().optional().or(z.literal("")),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -63,8 +69,13 @@ export const env = {
   betterAuthUrl: parsed.data.BETTER_AUTH_URL,
   betterAuthTrustedOrigins: authTrustedOrigins,
 imagebbApiKey: parsed.data.IMAGEBB_API_KEY || undefined,
-  stripeSecretKey: parsed.data.STRIPE_SECRET_KEY || undefined,
-  stripeWebhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET || undefined,
+  sslcommerzStoreId: parsed.data.SSLCOMMERZ_STORE_ID || undefined,
+  sslcommerzStorePassword: parsed.data.SSLCOMMERZ_STORE_PASSWORD || undefined,
+  sslcommerzIsLive: parsed.data.SSLCOMMERZ_IS_LIVE,
+  sslcommerzSuccessUrl: parsed.data.SSLCOMMERZ_SUCCESS_URL || undefined,
+  sslcommerzFailUrl: parsed.data.SSLCOMMERZ_FAIL_URL || undefined,
+  sslcommerzCancelUrl: parsed.data.SSLCOMMERZ_CANCEL_URL || undefined,
+  sslcommerzIpnUrl: parsed.data.SSLCOMMERZ_IPN_URL || undefined,
   paymentDemo: parsed.data.PAYMENT_DEMO === "true",
   appUrl: parsed.data.APP_URL || parsed.data.CLIENT_URL,
   aiApiUrl: parsed.data.AI_API_URL,

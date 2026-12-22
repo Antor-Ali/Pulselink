@@ -8,7 +8,6 @@ import { notFound } from "./middlewares/notFound";
 import { requestLogger } from "./middlewares/requestLogger";
 import { getAuth } from "./modules/auth/auth";
 import { apiRoutes } from "./routes";
-import { fundingWebhookHandler } from "./modules/funding/funding.controller";
 import { sendResponse } from "./utils/sendResponse";
 import { signJwt } from "./lib/jwt";
 import mongoose from "mongoose";
@@ -93,9 +92,6 @@ app.use(express.urlencoded({ extended: true }));
 
 // Request logging for API requests.
 app.use(requestLogger);
-
-// Stripe webhook needs the raw request body for signature verification.
-app.post("/api/fundings/webhook", express.raw({ type: "application/json" }), fundingWebhookHandler);
 
 // Liveness/welcome endpoint. This confirms the API process is running.
 app.get("/", (_req: Request, res: Response) => {

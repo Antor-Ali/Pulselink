@@ -10,7 +10,7 @@ export type Funding = {
   amount: number;
   currency: string;
   status: "pending" | "success" | "failed";
-  provider: "stripe" | "demo";
+  provider: "sslcommerz" | "demo";
   transactionId?: string | null;
   createdAt: string;
   updatedAt: string;
