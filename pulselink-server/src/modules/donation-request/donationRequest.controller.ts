@@ -3,6 +3,7 @@ import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { AppError } from "../../utils/AppError";
 import {
+  allRequestsQuerySchema,
   createDonationRequestSchema,
   myRequestsQuerySchema,
   updateDonationRequestSchema,
@@ -53,8 +54,25 @@ export const getMyDonationRequests = catchAsync(async (req: Request, res: Respon
 
 export const getMyDonationRequestById = catchAsync(async (req: Request, res: Response) => {
   if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
-  const item = await donationRequestService.getByIdForUser(getParamId(req), req.authUser.id);
+  const item = await donationRequestService.getById(getParamId(req));
   sendResponse(res, { statusCode: 200, success: true, message: "Donation request retrieved successfully", data: { request: item } });
+});
+
+export const getAllDonationRequests = catchAsync(async (req: Request, res: Response) => {
+  if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
+  const parsed = allRequestsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new AppError(400, message || "Invalid query parameters.");
+  }
+
+  const result = await donationRequestService.listAll(parsed.data);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "Donation requests retrieved successfully",
+    data: result,
+  });
 });
 
 export const updateMyDonationRequest = catchAsync(async (req: Request, res: Response) => {
@@ -72,13 +90,19 @@ export const updateMyDonationRequest = catchAsync(async (req: Request, res: Resp
     throw new AppError(400, message || "Invalid donation request data.");
   }
 
-  const item = await donationRequestService.updateOwn(getParamId(req), req.authUser.id, parsed.data);
+const item =
+    req.authUser.role === "admin"
+      ? await donationRequestService.updateAny(getParamId(req), req.authUser.id, parsed.data)
+      : await donationRequestService.updateOwn(getParamId(req), req.authUser.id, parsed.data);
   sendResponse(res, { statusCode: 200, success: true, message: "Donation request updated successfully", data: { request: item } });
 });
 
 export const deleteMyDonationRequest = catchAsync(async (req: Request, res: Response) => {
   if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
-  const result = await donationRequestService.removeOwn(getParamId(req), req.authUser.id);
+  const result =
+    req.authUser.role === "admin"
+      ? await donationRequestService.removeAny(getParamId(req), req.authUser.id)
+      : await donationRequestService.removeOwn(getParamId(req), req.authUser.id);
   sendResponse(res, { statusCode: 200, success: true, message: "Donation request deleted successfully", data: result });
 });
 
@@ -97,4 +121,14 @@ export const updateDonationRequestStatus = catchAsync(async (req: Request, res: 
 export const getRecentDonationRequests = catchAsync(async (_req: Request, res: Response) => {
   const items = await donationRequestService.getRecent(6);
   sendResponse(res, { statusCode: 200, success: true, message: "Recent donation requests retrieved successfully", data: { items } });
+});
+
+export const getPublicDonationRequests = catchAsync(async (_req: Request, res: Response) => {
+  const items = await donationRequestService.getPublicPending(30);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "Public donation requests retrieved successfully",
+    data: { items },
+  });
 });

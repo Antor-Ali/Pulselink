@@ -77,9 +77,9 @@ export const donationRequestService = {
     if (!user) throw new AppError(401, "Unauthorized: user not found.");
     const status = user.status === "blocked" ? "blocked" : "active";
     const role = user.role === "admin" || user.role === "volunteer" || user.role === "donor" ? user.role : "donor";
-    if (status === "blocked") throw new AppError(403, "Blocked users cannot create donation requests.");
-    if (role !== "donor") {
-      throw new AppError(403, "Only active donor accounts can create donation requests.");
+if (status === "blocked") throw new AppError(403, "Blocked users cannot create donation requests.");
+    if (!["donor", "volunteer", "admin"].includes(role)) {
+      throw new AppError(403, "Only active volunteers and donors can create donation requests.");
     }
 
     const requesterName = typeof user.name === "string" ? user.name : "";
@@ -128,18 +128,51 @@ export const donationRequestService = {
     };
   },
 
-  async getByIdForUser(id: string, userId: string) {
+async getById(id: string) {
     assertObjectId(id);
     const doc = await DonationRequestModel.findById(id);
     if (!doc) throw new AppError(404, "Donation request not found.");
-    if (doc.requesterId !== userId) throw new AppError(403, "You do not have access to this donation request.");
     return toPublic(doc as unknown as DonationRequestLike);
   },
 
-  async getRecent(limit = 6) {
+  async listAll(opts: { page: number; limit: number; status?: DonationStatus }) {
+    const filter: Record<string, unknown> = {};
+    if (opts.status) filter.donationStatus = opts.status;
+    const skip = (opts.page - 1) * opts.limit;
+
+    const [items, total] = await Promise.all([
+      DonationRequestModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(opts.limit)
+        .exec(),
+      DonationRequestModel.countDocuments(filter),
+    ]);
+
+    return {
+      items: items.map((d) => toPublic(d as unknown as DonationRequestLike)),
+      pagination: {
+        page: opts.page,
+        limit: opts.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / opts.limit)),
+      },
+    };
+  },
+
+async getRecent(limit = 6) {
     const items = await DonationRequestModel.find({ donationStatus: "pending" })
       .sort({ createdAt: -1 })
-      .limit(limit);
+      .limit(limit)
+      .exec();
+    return items.map((d) => toPublic(d as unknown as DonationRequestLike));
+  },
+
+  async getPublicPending(limit = 30) {
+    const items = await DonationRequestModel.find({ donationStatus: "pending" })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .exec();
     return items.map((d) => toPublic(d as unknown as DonationRequestLike));
   },
 
@@ -181,6 +214,54 @@ export const donationRequestService = {
     return toPublic(doc as unknown as DonationRequestLike);
   },
 
+  async updateAny(id: string, actorId: string, payload: UpdateDonationRequestInput) {
+    assertObjectId(id);
+    const actor = await getUserById(actorId);
+    if (!actor || actor.role !== "admin") {
+      throw new AppError(403, "Only administrators can edit this donation request.");
+    }
+
+    const doc = await DonationRequestModel.findById(id);
+    if (!doc) throw new AppError(404, "Donation request not found.");
+
+    const allowed: (keyof UpdateDonationRequestInput)[] = [
+      "recipientName",
+      "recipientDistrict",
+      "recipientUpazila",
+      "hospitalName",
+      "fullAddress",
+      "bloodGroup",
+      "donationDate",
+      "donationTime",
+      "requestMessage",
+    ];
+    for (const key of allowed) {
+      const value = payload[key];
+      if (value !== undefined) {
+        (doc as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
+
+    if (!isValidLocation(doc.recipientDistrict, doc.recipientUpazila)) {
+      throw new AppError(400, "Select a valid upazila for the chosen district.");
+    }
+
+    await doc.save();
+    return toPublic(doc as unknown as DonationRequestLike);
+  },
+
+  async removeAny(id: string, actorId: string) {
+    assertObjectId(id);
+    const actor = await getUserById(actorId);
+    if (!actor || actor.role !== "admin") {
+      throw new AppError(403, "Only administrators can delete this donation request.");
+    }
+    const doc = await DonationRequestModel.findById(id);
+    if (!doc) throw new AppError(404, "Donation request not found.");
+    await doc.deleteOne();
+    return { id };
+  },
+
   async removeOwn(id: string, userId: string) {
     assertObjectId(id);
     const doc = await DonationRequestModel.findById(id);
@@ -190,32 +271,35 @@ export const donationRequestService = {
     return { id };
   },
 
-  async updateStatus(id: string, actorUserId: string, nextStatus: DonationStatus) {
+async updateStatus(id: string, actorUserId: string, nextStatus: DonationStatus) {
     assertObjectId(id);
     const doc = await DonationRequestModel.findById(id);
     if (!doc) throw new AppError(404, "Donation request not found.");
 
+    const actor = await getUserById(actorUserId);
+    if (!actor) throw new AppError(401, "Unauthorized: user not found.");
+
+    const isAdmin = actor.role === "admin";
+    const isVolunteer = actor.role === "volunteer";
     const current = doc.donationStatus as DonationStatus;
 
-    // Transitions: pending -> inprogress (donor accepts) ; inprogress -> done/canceled (requester only)
+    // Transitions: pending -> inprogress (donor accepts) ; inprogress -> done/canceled (requester/admin/volunteer)
     if (nextStatus === "inprogress") {
       if (current !== "pending") {
         throw new AppError(400, "Only pending requests can be marked as in progress.");
       }
-      // donor accepting: cannot be requester
-      if (doc.requesterId === actorUserId) {
+      if (doc.requesterId === actorUserId && !isAdmin) {
         throw new AppError(403, "You cannot donate to your own request.");
       }
-      const actor = await getUserById(actorUserId);
-      if (!actor) throw new AppError(401, "Unauthorized: user not found.");
-      if (actor.status === "blocked") throw new AppError(403, "Blocked users cannot accept donation requests.");
-      const actorName = typeof actor.name === "string" ? actor.name : "";
-      const actorEmail = typeof actor.email === "string" ? actor.email : "";
-      if (!actorName || !actorEmail) throw new AppError(400, "Your profile is missing name or email.");
-      // prevent overwriting donor identity
       if (doc.donorEmail || doc.donorName) {
         throw new AppError(409, "This request has already been accepted by a donor.");
       }
+      if (!isAdmin && !isVolunteer && actor.role !== "donor") {
+        throw new AppError(403, "Only donors, volunteers, and administrators can accept this request.");
+      }
+      const actorName = typeof actor.name === "string" ? actor.name : "";
+      const actorEmail = typeof actor.email === "string" ? actor.email : "";
+      if (!actorName || !actorEmail) throw new AppError(400, "Your profile is missing name or email.");
       doc.donationStatus = "inprogress";
       doc.donorName = actorName;
       doc.donorEmail = actorEmail;
@@ -224,18 +308,18 @@ export const donationRequestService = {
     }
 
     if (nextStatus === "done" || nextStatus === "canceled") {
-      if (doc.requesterId !== actorUserId) {
-        throw new AppError(403, "Only the requester can mark this request as done or canceled.");
-      }
       if (current !== "inprogress") {
         throw new AppError(400, "Only in-progress requests can be marked as done or canceled.");
+      }
+      const canManage = isAdmin || isVolunteer || doc.requesterId === actorUserId;
+      if (!canManage) {
+        throw new AppError(403, "Only the requester, a volunteer, or an administrator can update this request.");
       }
       doc.donationStatus = nextStatus;
       await doc.save();
       return toPublic(doc as unknown as DonationRequestLike);
     }
 
-    // nextStatus === "pending" or anything else is invalid
     throw new AppError(400, "Invalid status transition.");
   },
 };

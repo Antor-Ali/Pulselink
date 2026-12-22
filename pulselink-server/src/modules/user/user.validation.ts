@@ -49,3 +49,45 @@ export const profileUpdateSchema = z
   });
 
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
+
+export const adminUsersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+  status: z.enum(["active", "blocked"]).optional(),
+  role: z.enum(["donor", "volunteer", "admin"]).optional(),
+});
+
+export const updateUserStatusSchema = z.object({
+  status: z.enum(["active", "blocked"]),
+});
+
+export const updateUserRoleSchema = z.object({
+  role: z.enum(["volunteer", "admin"]),
+});
+
+export const donorSearchQuerySchema = z
+  .object({
+    bloodGroup: bloodGroupSchema.optional(),
+    district: z.string().trim().min(1, "District is required.").max(80).optional(),
+    upazila: z.string().trim().min(1, "Upazila is required.").max(120).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasDistrict = typeof data.district === "string";
+    const hasUpazila = typeof data.upazila === "string";
+    if (hasDistrict !== hasUpazila) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "District and upazila must be provided together.",
+        path: hasDistrict ? ["upazila"] : ["district"],
+      });
+    }
+    if (hasDistrict && hasUpazila && data.district && data.upazila) {
+      if (!isValidLocation(data.district, data.upazila)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Select a valid upazila for the chosen district.",
+          path: ["upazila"],
+        });
+      }
+    }
+  });

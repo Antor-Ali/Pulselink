@@ -1,5 +1,6 @@
 ﻿import type { NextFunction, Request, Response } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import mongoose from "mongoose";
 import { AppError } from "../utils/AppError";
 import { env } from "../config";
 
@@ -28,6 +29,34 @@ const getBearerToken = (req: Request): string | null => {
   return token.trim();
 };
 
+const getUserCollection = () => {
+  const db = mongoose.connection.db;
+  if (!db) throw new AppError(500, "Database connection is not available.");
+  // Better Auth default collection name is "user".
+  return db.collection("user");
+};
+
+const buildIdFilter = (id: string) => {
+  const ors: Record<string, unknown>[] = [{ id }, { _id: id }];
+  if (mongoose.Types.ObjectId.isValid(id) && String(new mongoose.Types.ObjectId(id)) === id) {
+    ors.push({ _id: new mongoose.Types.ObjectId(id) });
+  }
+  return { $or: ors };
+};
+
+const getActiveUser = async (id: string) => {
+  const user = await getUserCollection().findOne(buildIdFilter(id), {
+    projection: { password: 0 },
+  });
+  if (!user) {
+    throw new AppError(401, "Unauthorized: user no longer exists.");
+  }
+  if (user.status === "blocked") {
+    throw new AppError(403, "Account is blocked. Please contact support.");
+  }
+  return user;
+};
+
 export const verifyJWT = async (req: Request, _res: Response, next: NextFunction) => {
   try {
     const token = getBearerToken(req);
@@ -51,15 +80,16 @@ export const verifyJWT = async (req: Request, _res: Response, next: NextFunction
       throw new AppError(401, "Unauthorized: invalid authentication token");
     }
 
-    const role = payload.role;
-    const status = payload.status;
+    // Read role/status from the database so role changes and blocks take effect immediately.
+    const user = await getActiveUser(id);
+
     req.authUser = {
       id,
       sub: typeof payload.sub === "string" ? payload.sub : undefined,
-      email: typeof payload.email === "string" ? payload.email : undefined,
-      name: typeof payload.name === "string" ? payload.name : undefined,
-      role: role === "donor" || role === "volunteer" || role === "admin" ? role : undefined,
-      status: status === "active" || status === "blocked" ? status : undefined,
+      email: typeof user.email === "string" ? user.email : undefined,
+      name: typeof user.name === "string" ? user.name : undefined,
+      role: user.role === "admin" || user.role === "volunteer" ? user.role : "donor",
+      status: "active",
     };
 
     next();
@@ -71,4 +101,19 @@ export const verifyJWT = async (req: Request, _res: Response, next: NextFunction
     // Missing/expired/invalid/signature errors all return a consistent 401.
     next(new AppError(401, "Unauthorized: invalid or expired authentication token"));
   }
+};
+
+export const requireRole = (...roles: Array<"donor" | "volunteer" | "admin">) => {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.authUser) {
+      next(new AppError(401, "Unauthorized: authentication required"));
+      return;
+    }
+    const role = req.authUser.role;
+    if (!role || !roles.includes(role)) {
+      next(new AppError(403, "You do not have permission to perform this action."));
+      return;
+    }
+    next();
+  };
 };

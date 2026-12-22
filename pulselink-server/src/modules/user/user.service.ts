@@ -44,6 +44,26 @@ const toSafeUser = (user: Record<string, unknown>): SafeUserProfile => {
   };
 };
 
+export type PublicDonor = {
+  id: string;
+  name: string;
+  image?: string | null;
+  bloodGroup?: string | null;
+  district?: string | null;
+  upazila?: string | null;
+  role: "donor" | "volunteer" | "admin";
+};
+
+const toPublicDonor = (user: Record<string, unknown>): PublicDonor => ({
+  id: typeof user.id === "string" ? user.id : String(user._id),
+  name: typeof user.name === "string" ? user.name : "",
+  image: typeof user.image === "string" ? user.image : (user.image as string | null | undefined) ?? null,
+  bloodGroup: typeof user.bloodGroup === "string" ? user.bloodGroup : (user.bloodGroup as string | null | undefined) ?? null,
+  district: typeof user.district === "string" ? user.district : (user.district as string | null | undefined) ?? null,
+  upazila: typeof user.upazila === "string" ? user.upazila : (user.upazila as string | null | undefined) ?? null,
+  role: user.role === "volunteer" || user.role === "admin" ? user.role : "donor",
+});
+
 const buildIdFilter = (id: string) => {
   // Better Auth Mongo adapter may store ids as string or ObjectId depending on config.
   const ors: Record<string, unknown>[] = [{ id }, { _id: id }];
@@ -51,6 +71,14 @@ const buildIdFilter = (id: string) => {
     ors.push({ _id: new mongoose.Types.ObjectId(id) });
   }
   return { $or: ors };
+};
+
+const getUserId = (doc: Record<string, unknown>) =>
+  typeof doc.id === "string" ? doc.id : String(doc._id);
+
+const countActiveAdmins = async () => {
+  const collection = getUserCollection();
+  return collection.countDocuments({ role: "admin", status: "active" });
 };
 
 export const userService = {
@@ -116,7 +144,120 @@ export const userService = {
     return toSafeUser(updated);
   },
 
-  async setAvatar(userId: string, imageUrl: string): Promise<SafeUserProfile> {
+async setAvatar(userId: string, imageUrl: string): Promise<SafeUserProfile> {
     return this.updateMe(userId, { image: imageUrl });
+  },
+
+  async getById(userId: string): Promise<SafeUserProfile | null> {
+    const collection = getUserCollection();
+    const user = await collection.findOne(buildIdFilter(userId), { projection: { password: 0 } });
+    return user ? toSafeUser(user as Record<string, unknown>) : null;
+  },
+
+  async listUsers(opts: { page: number; limit: number; status?: string; role?: string }) {
+    const collection = getUserCollection();
+    const filter: Record<string, unknown> = {};
+    if (opts.status) filter.status = opts.status;
+    if (opts.role) filter.role = opts.role;
+    const skip = (opts.page - 1) * opts.limit;
+
+    const [items, total] = await Promise.all([
+      collection
+        .find(filter, { projection: { password: 0 } })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(opts.limit)
+        .toArray(),
+      collection.countDocuments(filter),
+    ]);
+
+    return {
+      items: items.map((user) => toSafeUser(user as Record<string, unknown>)),
+      pagination: {
+        page: opts.page,
+        limit: opts.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / opts.limit)),
+      },
+    };
+  },
+
+  async updateUserStatus(targetId: string, actorId: string, status: "active" | "blocked") {
+    const collection = getUserCollection();
+    const target = await collection.findOne(buildIdFilter(targetId), { projection: { password: 0 } });
+    if (!target) throw new AppError(404, "User not found.");
+
+    const targetDoc = target as Record<string, unknown>;
+    if (getUserId(targetDoc) === actorId) {
+      throw new AppError(400, "You cannot change your own account status.");
+    }
+
+    if (status === "blocked" && targetDoc.status !== "blocked") {
+      if (targetDoc.role === "admin" && (await countActiveAdmins()) <= 1) {
+        throw new AppError(400, "You cannot block the last active administrator.");
+      }
+    }
+
+    const updated = await collection.findOneAndUpdate(
+      buildIdFilter(targetId),
+      { $set: { status, updatedAt: new Date() } },
+      { returnDocument: "after", projection: { password: 0 } },
+    );
+    const doc = (updated as unknown as { value?: Record<string, unknown> } | null)?.value ?? (updated as unknown as Record<string, unknown> | null);
+    if (!doc) throw new AppError(404, "User not found.");
+    return toSafeUser(doc);
+  },
+
+  async updateUserRole(targetId: string, actorId: string, role: "volunteer" | "admin") {
+    const collection = getUserCollection();
+    const target = await collection.findOne(buildIdFilter(targetId), { projection: { password: 0 } });
+    if (!target) throw new AppError(404, "User not found.");
+
+    const targetDoc = target as Record<string, unknown>;
+    if (getUserId(targetDoc) === actorId) {
+      throw new AppError(400, "You cannot change your own role.");
+    }
+
+    if (targetDoc.role === "admin" && role !== "admin" && (await countActiveAdmins()) <= 1) {
+      throw new AppError(400, "You cannot demote the last active administrator.");
+    }
+
+    const updated = await collection.findOneAndUpdate(
+      buildIdFilter(targetId),
+      { $set: { role, updatedAt: new Date() } },
+      { returnDocument: "after", projection: { password: 0 } },
+    );
+    const doc = (updated as unknown as { value?: Record<string, unknown> } | null)?.value ?? (updated as unknown as Record<string, unknown> | null);
+    if (!doc) throw new AppError(404, "User not found.");
+    return toSafeUser(doc);
+  },
+
+  async searchActiveDonors(opts: { bloodGroup?: string; district?: string; upazila?: string }) {
+    const collection = getUserCollection();
+    const filter: Record<string, unknown> = { status: "active" };
+    if (opts.bloodGroup) filter.bloodGroup = opts.bloodGroup;
+    if (opts.district) filter.district = opts.district;
+    if (opts.upazila) filter.upazila = opts.upazila;
+
+    const users = await collection
+      .find(filter, {
+        projection: {
+          _id: 1,
+          id: 1,
+          name: 1,
+          image: 1,
+          bloodGroup: 1,
+          district: 1,
+          upazila: 1,
+          role: 1,
+        },
+      })
+      .sort({ name: 1 })
+      .limit(100)
+      .toArray();
+
+    return users
+      .filter((user) => user.role === "donor" || user.role === "volunteer")
+      .map((user) => toPublicDonor(user as Record<string, unknown>));
   },
 };

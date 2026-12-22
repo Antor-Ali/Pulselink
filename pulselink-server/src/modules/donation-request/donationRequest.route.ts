@@ -1,10 +1,12 @@
 ﻿import { Router } from "express";
-import { verifyJWT } from "../../middlewares/verifyJWT";
+import { requireRole, verifyJWT } from "../../middlewares/verifyJWT";
 import {
   createDonationRequest,
   deleteMyDonationRequest,
+  getAllDonationRequests,
   getMyDonationRequestById,
   getMyDonationRequests,
+  getPublicDonationRequests,
   getRecentDonationRequests,
   updateDonationRequestStatus,
   updateMyDonationRequest,
@@ -14,6 +16,12 @@ const router = Router();
 
 // Public: recent pending requests for homepage/landing section
 router.get("/recent", getRecentDonationRequests);
+
+// Public: all pending requests for the public donation requests page
+router.get("/public", getPublicDonationRequests);
+
+// Admin/volunteer: manage every donation request
+router.get("/all", verifyJWT, requireRole("admin", "volunteer"), getAllDonationRequests);
 
 // Protected donor routes
 router.post("/", verifyJWT, createDonationRequest);

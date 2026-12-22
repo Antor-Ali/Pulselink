@@ -2,7 +2,13 @@
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { AppError } from "../../utils/AppError";
-import { profileUpdateSchema } from "./user.validation";
+import {
+  adminUsersQuerySchema,
+  profileUpdateSchema,
+  donorSearchQuerySchema,
+  updateUserRoleSchema,
+  updateUserStatusSchema,
+} from "./user.validation";
 import { userService } from "./user.service";
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
@@ -48,6 +54,76 @@ export const updateMe = catchAsync(async (req: Request, res: Response) => {
     success: true,
     message: "Profile updated successfully",
     data: { user: profile },
+  });
+});
+
+export const listUsers = catchAsync(async (req: Request, res: Response) => {
+  const parsed = adminUsersQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new AppError(400, message || "Invalid query parameters.");
+  }
+
+  const result = await userService.listUsers(parsed.data);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "Users retrieved successfully",
+    data: result,
+  });
+});
+
+export const updateUserStatus = catchAsync(async (req: Request, res: Response) => {
+  if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
+  const parsed = updateUserStatusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new AppError(400, message || "Invalid status.");
+  }
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!id) throw new AppError(400, "Invalid user id.");
+
+  const user = await userService.updateUserStatus(id, req.authUser.id, parsed.data.status);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "User status updated successfully",
+    data: { user },
+  });
+});
+
+export const updateUserRole = catchAsync(async (req: Request, res: Response) => {
+  if (!req.authUser?.id) throw new AppError(401, "Unauthorized: authentication required");
+  const parsed = updateUserRoleSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new AppError(400, message || "Invalid role.");
+  }
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!id) throw new AppError(400, "Invalid user id.");
+
+  const user = await userService.updateUserRole(id, req.authUser.id, parsed.data.role);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "User role updated successfully",
+    data: { user },
+  });
+});
+
+export const searchDonors = catchAsync(async (req: Request, res: Response) => {
+  const parsed = donorSearchQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    const message = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new AppError(400, message || "Invalid search parameters.");
+  }
+
+  const donors = await userService.searchActiveDonors(parsed.data);
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "Donors retrieved successfully",
+    data: { donors },
   });
 });
 
