@@ -2,6 +2,7 @@
 import { Playfair_Display, Source_Sans_3 } from "next/font/google";
 import "./globals.css";
 import { AppProviders } from "@/providers/AppProviders";
+import { ChatbotWidget } from "@/components/ChatbotWidget";
 
 const sourceSans = Source_Sans_3({
   variable: "--font-source-sans",
@@ -30,6 +31,7 @@ export default function RootLayout({
     <html lang="en" className={`${sourceSans.variable} ${playfair.variable} h-full`}>
       <body className="min-h-full bg-background text-foreground antialiased">
         <AppProviders>{children}</AppProviders>
+        <ChatbotWidget />
       </body>
     </html>
   );
