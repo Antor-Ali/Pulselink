@@ -14,6 +14,7 @@ const router = Router();
 router.get("/health", (_req: Request, res: Response) => {
   const db = getDbStatus();
   const isHealthy = db.connected;
+  const mem = process.memoryUsage();
 
   sendResponse(res, {
     statusCode: isHealthy ? 200 : 503,
@@ -25,6 +26,14 @@ router.get("/health", (_req: Request, res: Response) => {
       status: isHealthy ? "ok" : "degraded",
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
+      environment: process.env.NODE_ENV ?? "development",
+      nodeVersion: process.version,
+      memory: {
+        rss: Math.round(mem.rss / 1024 / 1024),
+        heapTotal: Math.round(mem.heapTotal / 1024 / 1024),
+        heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
+        external: Math.round(mem.external / 1024 / 1024),
+      },
       database: {
         connected: db.connected,
         state: db.state,
