@@ -28,7 +28,7 @@ const DONOR_ITEMS: SidebarItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["donor", "volunteer", "admin"] },
   { label: "My Donation Requests", href: "/dashboard/my-donation-requests", icon: Activity, roles: ["donor"] },
   { label: "All Blood Donation Requests", href: "/dashboard/all-blood-donation-request", icon: Droplet, roles: ["volunteer", "admin"] },
-  { label: "Create Request", href: "/dashboard/create-donation-request", icon: ShieldCheck, roles: ["donor"] },
+  { label: "Create Request", href: "/dashboard/create-donation-request", icon: ShieldCheck, roles: ["donor", "volunteer", "admin"] },
   { label: "All Users", href: "/dashboard/all-users", icon: Users, roles: ["admin"] },
   { label: "Profile", href: "/dashboard/profile", icon: User, roles: ["donor", "volunteer", "admin"] },
   { label: "Funding", href: "/dashboard/funding", icon: Wallet, roles: ["donor", "volunteer", "admin"] },
