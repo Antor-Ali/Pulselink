@@ -5,6 +5,7 @@ import { toNodeHandler } from "better-auth/node";
 import { corsOptions } from "./config/cors";
 import { globalErrorHandler } from "./middlewares/globalErrorHandler";
 import { notFound } from "./middlewares/notFound";
+import { requestLogger } from "./middlewares/requestLogger";
 import { getAuth } from "./modules/auth/auth";
 import { apiRoutes } from "./routes";
 import { fundingWebhookHandler } from "./modules/funding/funding.controller";
@@ -89,6 +90,9 @@ app.all("/api/auth/*splat", (req, res, next) => {
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+// Request logging for API requests.
+app.use(requestLogger);
 
 // Stripe webhook needs the raw request body for signature verification.
 app.post("/api/fundings/webhook", express.raw({ type: "application/json" }), fundingWebhookHandler);
