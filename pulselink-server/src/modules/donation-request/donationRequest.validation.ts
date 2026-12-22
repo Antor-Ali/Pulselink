@@ -29,7 +29,17 @@ export const createDonationRequestSchema = z.object({
   }
 });
 
-export const updateDonationRequestSchema = createDonationRequestSchema.partial().superRefine((data, ctx) => {
+export const updateDonationRequestSchema = z.object({
+  recipientName: z.string().trim().min(2, "Recipient name is required.").max(80).optional(),
+  recipientDistrict: z.string().trim().min(1, "Recipient district is required.").optional(),
+  recipientUpazila: z.string().trim().min(1, "Recipient upazila is required.").optional(),
+  hospitalName: z.string().trim().min(2, "Hospital name is required.").max(120).optional(),
+  fullAddress: z.string().trim().min(5, "Full address is required.").max(300).optional(),
+  bloodGroup: z.enum(bloodGroups, { message: "Please select a valid blood group." }).optional(),
+  donationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Donation date must be YYYY-MM-DD.").optional(),
+  donationTime: z.string().regex(/^\d{2}:\d{2}$/, "Donation time must be HH:mm.").optional(),
+  requestMessage: z.string().trim().min(10, "Please provide a short message (min 10 characters).").max(1000).optional(),
+}).superRefine((data, ctx) => {
   // if either district/upazila present, require valid combo when both present
   if (data.recipientDistrict && data.recipientUpazila) {
     if (!isValidLocation(data.recipientDistrict, data.recipientUpazila)) {
