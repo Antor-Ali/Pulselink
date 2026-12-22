@@ -16,7 +16,7 @@ pulselink-server/# Express 5 + TypeScript + Mongoose server (Better Auth + JWT)
 - Public donor search by blood group, district, and upazila (Bangladesh locations)
 - Volunteer/admin dashboards: all users, all requests, stats/charts
 - Donor dashboard: my donation requests, profile with avatar upload
-- Funding page with Stripe Checkout and demo fallback
+- Funding page with SSLcommerz payment flow and demo fallback
 - Contact form, admin contact inbox, chatbot widget (local rules + optional OpenAI-compatible API)
 - Responsive UI, protected routes, blocked-account guard
 
@@ -40,14 +40,15 @@ JWT_SECRET=<random-jwt-secret>
 JWT_EXPIRES_IN=7d
 ADMIN_EMAIL=admin@pulselink.local
 ADMIN_PASSWORD=ChangeMe123!
-STRIPE_SECRET_KEY=sk_test_...
-STRIPE_WEBHOOK_SECRET=whsec_...
+SSLCOMMERZ_STORE_ID=
+SSLCOMMERZ_STORE_PASSWORD=
+SSLCOMMERZ_IS_LIVE=false
 PAYMENT_DEMO=true
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=sk-...
 ```
 
-In production set `PAYMENT_DEMO=false`, configure real Stripe keys and webhook secret, and use `https` origins.
+In production set `PAYMENT_DEMO=false`, configure real SSLcommerz store credentials and callback URLs, and use `https` origins.
 
 ## Local development
 
