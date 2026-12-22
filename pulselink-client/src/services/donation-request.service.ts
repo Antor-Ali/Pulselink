@@ -55,3 +55,23 @@ export async function updateDonationRequestStatus(id: string, status: DonationSt
 export async function getRecentDonationRequests() {
   return apiFetch<ApiEnvelope<{ items: DonationRequest[] }>>("/api/donation-requests/recent", { method: "GET" });
 }
+
+export async function getPublicDonationRequests() {
+  return apiFetch<ApiEnvelope<{ items: DonationRequest[] }>>("/api/donation-requests/public", { method: "GET" });
+}
+
+export async function getAllDonationRequests(params: { page?: number; limit?: number; status?: DonationStatus | "all" } = {}) {
+  const query = new URLSearchParams();
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.status && params.status !== "all") query.set("status", params.status);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return apiFetch<ApiEnvelope<{ items: DonationRequest[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>>(
+    `/api/donation-requests/all${suffix}`,
+    { method: "GET" },
+  );
+}
+
+export async function getDonationRequestById(id: string) {
+  return apiFetch<ApiEnvelope<{ request: DonationRequest }>>(`/api/donation-requests/${id}`, { method: "GET" });
+}
