@@ -11,6 +11,29 @@ import { contactRoutes } from "../modules/contact/contact.route";
 
 const router = Router();
 
+router.get("/", (_req: Request, res: Response) => {
+  sendResponse(res, {
+    statusCode: 200,
+    success: true,
+    message: "PulseLink API v1.0.0",
+    data: {
+      name: "PulseLink API",
+      version: "1.0.0",
+      modules: ["users", "donation-requests", "fundings", "stats", "chatbot", "contact"],
+      endpoints: {
+        auth: "/api/auth/*",
+        health: "/api/health",
+        users: "/api/users",
+        donationRequests: "/api/donation-requests",
+        fundings: "/api/fundings",
+        stats: "/api/stats",
+        chatbot: "/api/chatbot",
+        contact: "/api/contact",
+      },
+    },
+  });
+});
+
 router.get("/health", (_req: Request, res: Response) => {
   const db = getDbStatus();
   const isHealthy = db.connected;
