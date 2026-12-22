@@ -13,7 +13,7 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
     basePath: "/api/auth",
     secret: env.betterAuthSecret,
     trustedOrigins: env.betterAuthTrustedOrigins,
-    database: mongodbAdapter(db),
+    database: mongodbAdapter(db as any),
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,
