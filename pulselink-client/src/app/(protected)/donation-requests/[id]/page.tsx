@@ -115,6 +115,9 @@ export default function DonationRequestDetailPage({ params }: { params: { id: st
           <Link href="/dashboard/my-donation-requests" className="rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-foreground hover:bg-secondary transition">
             Back
           </Link>
+          <Link href="/dashboard" className="rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-accent transition">
+            Home
+          </Link>
         </div>
 
         <div className="rounded-3xl border border-border bg-white p-6 shadow-sm sm:p-8">
