@@ -2,7 +2,9 @@
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { jwt } from "better-auth/plugins";
 import mongoose from "mongoose";
+import { APIError } from "better-auth/api";
 import { env } from "../../config";
+import { isValidLocation, isValidBloodGroup } from "../../constants/bd-locations";
 
 const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
   betterAuth({
@@ -32,6 +34,53 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
           required: false,
           defaultValue: "active",
           input: false,
+        },
+        bloodGroup: {
+          type: "string",
+          required: false,
+          input: true,
+        },
+        district: {
+          type: "string",
+          required: false,
+          input: true,
+        },
+        upazila: {
+          type: "string",
+          required: false,
+          input: true,
+        },
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            const bloodGroup = typeof user.bloodGroup === "string" ? user.bloodGroup.trim() : "";
+            const district = typeof user.district === "string" ? user.district.trim() : "";
+            const upazila = typeof user.upazila === "string" ? user.upazila.trim() : "";
+
+            // Allow creation only when profile location fields are valid.
+            // (Keeps Phase 04 auth working while enforcing Phase 05 rules.)
+            if (!bloodGroup || !isValidBloodGroup(bloodGroup)) {
+              throw new APIError("BAD_REQUEST", { message: "A valid blood group is required." });
+            }
+            if (!district || !upazila || !isValidLocation(district, upazila)) {
+              throw new APIError("BAD_REQUEST", { message: "A valid district and upazila are required." });
+            }
+
+            return {
+              data: {
+                ...user,
+                bloodGroup,
+                district,
+                upazila,
+                // Enforce server-owned defaults regardless of any input.
+                role: "donor",
+                status: "active",
+              },
+            };
+          },
         },
       },
     },

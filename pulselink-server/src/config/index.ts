@@ -15,6 +15,8 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(16, "BETTER_AUTH_SECRET is required"),
   BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),
   BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
+  // Optional: server-side only. Never expose to frontend. Empty string treated as missing.
+  IMAGEBB_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -50,4 +52,5 @@ export const env = {
   betterAuthSecret: parsed.data.BETTER_AUTH_SECRET,
   betterAuthUrl: parsed.data.BETTER_AUTH_URL,
   betterAuthTrustedOrigins: authTrustedOrigins,
+  imagebbApiKey: parsed.data.IMAGEBB_API_KEY || undefined,
 };

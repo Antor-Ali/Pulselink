@@ -2,6 +2,8 @@
 import { Router } from "express";
 import { getDbStatus } from "../config/db";
 import { sendResponse } from "../utils/sendResponse";
+import { userRoutes } from "../modules/user/user.route";
+import { donationRequestRoutes } from "../modules/donation-request/donationRequest.route";
 
 const router = Router();
 
@@ -27,5 +29,8 @@ router.get("/health", (_req: Request, res: Response) => {
     },
   });
 });
+
+router.use("/users", userRoutes);
+router.use("/donation-requests", donationRequestRoutes);
 
 export const apiRoutes = router;

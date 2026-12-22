@@ -1,4 +1,5 @@
 ﻿import type { ErrorRequestHandler } from "express";
+import multer from "multer";
 import { ZodError } from "zod";
 import { env } from "../config";
 import { AppError } from "../utils/AppError";
@@ -27,6 +28,10 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     statusCode = err.statusCode;
     message = err.message;
     errorSources = [{ path: "", message: err.message }];
+  } else if (err instanceof multer.MulterError) {
+    statusCode = 400;
+    message = err.code === "LIMIT_FILE_SIZE" ? "Image must be 5 MB or smaller." : "Invalid file upload.";
+    errorSources = [{ path: "avatar", message }];
   } else if (err instanceof SyntaxError && "body" in err) {
     // Malformed JSON payload
     statusCode = 400;
