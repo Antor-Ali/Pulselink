@@ -4,11 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { StatusBadge } from "@/components/donation-request/StatusBadge";
 import { deleteDonationRequest, getMyDonationRequests, updateDonationRequestStatus } from "@/services/donation-request.service";
 import type { DonationRequest, DonationStatus } from "@/types/donation-request";
 import { statusLabel } from "@/lib/donation-status";
-import { ChevronRight, Eye, Edit2, Trash2 } from "lucide-react";
+import { Eye, Edit2, Trash2 } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 const STATUS_FILTERS: { label: string; value: "all" | DonationStatus }[] = [
@@ -59,7 +58,32 @@ export default function MyDonationRequestsPage() {
     }
   };
 
-  useEffect(() => { load(page, statusFilter); }, [page, statusFilter]);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await getMyDonationRequests({ page, limit, status: statusFilter });
+        if (!active) return;
+        setItems(res.data.items);
+        setTotalPages(res.data.pagination.totalPages);
+        setTotal(res.data.pagination.total);
+      } catch (err) {
+        if (!active) return;
+        const code = (err as Error & { status?: number }).status;
+        if (code === 401) {
+          toast.error("Your session expired. Please log in again.");
+          router.replace("/login");
+          return;
+        }
+        toast.error(err instanceof Error ? err.message : "Could not load donation requests.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [page, statusFilter, limit, router]);
 
   const handleDelete = async (id: string) => {
     setConfirmOpen(false);
@@ -111,7 +135,7 @@ export default function MyDonationRequestsPage() {
         <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <label className="text-sm font-medium text-foreground" htmlFor="statusFilter">Status</label>
-            <select id="statusFilter" value={statusFilter} onChange={(e) => { setPage(1); setStatusFilter(e.target.value as "all" | DonationStatus); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
+            <select id="statusFilter" value={statusFilter} onChange={(e) => { setLoading(true); setPage(1); setStatusFilter(e.target.value as "all" | DonationStatus); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
               {STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
           </div>
@@ -216,9 +240,9 @@ export default function MyDonationRequestsPage() {
         </div>
 
         <div className="mt-6 flex items-center justify-between rounded-2xl border border-border bg-white p-4 shadow-sm">
-          <button disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Previous</button>
+          <button disabled={page <= 1 || loading} onClick={() => { setLoading(true); setPage((p) => Math.max(1, p - 1)); }} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Previous</button>
           <p className="text-sm text-muted-foreground">Page {page} of {totalPages}</p>
-          <button disabled={page >= totalPages || loading} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Next</button>
+          <button disabled={page >= totalPages || loading} onClick={() => { setLoading(true); setPage((p) => Math.min(totalPages, p + 1)); }} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Next</button>
         </div>
 
         <ConfirmModal

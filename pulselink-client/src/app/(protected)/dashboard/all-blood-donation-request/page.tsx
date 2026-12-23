@@ -1,13 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useCurrentUser } from "@/lib/use-current-user";
-import { getAllDonationRequests, updateDonationRequestStatus, deleteDonationRequest } from "@/services/donation-request.service";
-import type { DonationRequest, DonationStatus } from "@/types/donation-request";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { statusLabel } from "@/lib/donation-status";
-import { Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  HeartHandshake,
+  Pencil,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { StatusBadge } from "@/components/donation-request/StatusBadge";
+import { useCurrentUser } from "@/lib/use-current-user";
+import {
+  deleteDonationRequest,
+  getAllDonationRequests,
+  updateDonationRequestStatus,
+} from "@/services/donation-request.service";
+import type { DonationRequest, DonationStatus } from "@/types/donation-request";
 
 const STATUS_FILTERS: { label: string; value: "all" | DonationStatus }[] = [
   { label: "All", value: "all" },
@@ -17,15 +31,8 @@ const STATUS_FILTERS: { label: string; value: "all" | DonationStatus }[] = [
   { label: "Canceled", value: "canceled" },
 ];
 
-const STATUS_VARIANT: Record<DonationStatus, string> = {
-  pending: "bg-amber-100 text-amber-800 border-amber-200",
-  inprogress: "bg-blue-100 text-blue-800 border-blue-200",
-  done: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  canceled: "bg-rose-100 text-rose-800 border-rose-200",
-};
-
 export default function AllRequestsPage() {
-  const { user } = useCurrentUser();
+  const { user, loading: userLoading } = useCurrentUser();
   const [items, setItems] = useState<DonationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<"all" | DonationStatus>("all");
@@ -33,183 +40,346 @@ export default function AllRequestsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [saving, setSaving] = useState<Set<string>>(new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<DonationRequest | null>(null);
 
-  const canManage = user?.role === "admin" || user?.role === "volunteer";
   const isAdmin = user?.role === "admin";
-  const limit = 10;
+  const isVolunteer = user?.role === "volunteer";
+  const canManage = isAdmin || isVolunteer;
 
-  const load = async (p = page, s = statusFilter) => {
+  const load = useCallback(async (p: number, s: "all" | DonationStatus) => {
     setLoading(true);
     try {
-      const res = await getAllDonationRequests({ page: p, limit, status: s === "all" ? undefined : s });
+      const res = await getAllDonationRequests({ page: p, limit: 10, status: s === "all" ? undefined : s });
       setItems(res.data.items);
       setTotalPages(res.data.pagination.totalPages);
       setTotal(res.data.pagination.total);
-    } catch {
-      toast.error("Failed to load requests.");
+    } catch (err) {
+      const code = (err as Error & { status?: number }).status;
+      if (code === 403) {
+        toast.error("Only volunteers and administrators can manage all requests.");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to load donation requests.");
+      }
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (userLoading || !canManage) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await getAllDonationRequests({
+          page,
+          limit: 10,
+          status: statusFilter === "all" ? undefined : statusFilter,
+        });
+        if (!active) return;
+        setItems(res.data.items);
+        setTotalPages(res.data.pagination.totalPages);
+        setTotal(res.data.pagination.total);
+      } catch (err) {
+        if (!active) return;
+        const code = (err as Error & { status?: number }).status;
+        if (code === 403) {
+          toast.error("Only volunteers and administrators can manage all requests.");
+        } else {
+          toast.error(err instanceof Error ? err.message : "Failed to load donation requests.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [userLoading, canManage, page, statusFilter]);
+
+  const setBusy = (id: string, busy: boolean) => {
+    setSaving((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   };
 
-  useEffect(() => { load(page, statusFilter); }, [page, statusFilter]);
-
-  const setStatus = async (id: string, status: DonationStatus) => {
-    setSaving((prev) => new Set([...prev, id]));
+  const setStatus = async (item: DonationRequest, status: DonationStatus) => {
+    setBusy(item.id, true);
     try {
-      await updateDonationRequestStatus(id, status);
-      setItems((list) => list.map((r) => (r.id === id ? { ...r, donationStatus: status } : r)));
-      toast.success(`Marked as ${statusLabel(status)}.`);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to update status.");
+      const res = await updateDonationRequestStatus(item.id, status);
+      setItems((list) => list.map((row) => (row.id === item.id ? res.data.request : row)));
+      toast.success(
+        status === "inprogress"
+          ? `${item.recipientName}'s request is now in progress.`
+          : `${item.recipientName}'s request marked as ${status === "done" ? "done" : "canceled"}.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update status.");
     } finally {
-      setSaving((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
+      setBusy(item.id, false);
     }
   };
 
-  const remove = async (id: string) => {
-    setConfirmOpen(false);
-    setSaving((prev) => new Set([...prev, id]));
+  const remove = async () => {
+    const target = confirmDelete;
+    if (!target) return;
+    setConfirmDelete(null);
+    setBusy(target.id, true);
     try {
-      await deleteDonationRequest(id);
-      setItems((list) => list.filter((r) => r.id !== id));
-      toast.success("Request deleted.");
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to delete request.");
+      await deleteDonationRequest(target.id);
+      toast.success("Donation request deleted.");
+      const nextPage = items.length === 1 && page > 1 ? page - 1 : page;
+      if (nextPage !== page) {
+        setPage(nextPage);
+      } else {
+        await load(page, statusFilter);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete request.");
     } finally {
-      setSaving((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
+      setBusy(target.id, false);
     }
   };
 
-  if (loading) {
+  if (userLoading || (canManage && loading && items.length === 0)) {
     return (
       <main className="min-h-screen bg-background px-4 py-10">
-        <div className="mx-auto max-w-6xl rounded-3xl border border-border bg-white p-8 text-sm text-muted-foreground shadow-sm">Loading requests...</div>
+        <div className="mx-auto max-w-6xl rounded-3xl border border-border bg-white p-8 text-sm text-muted-foreground shadow-sm">
+          Loading requests...
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_#FCE7F3_0%,_#FAFAFA_45%,_#FAFAFA_100%)] px-4 py-10">
+    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_#FCE7F3_0%,_#FAFAFA_45%,_#FAFAFA_100%)] px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-7xl">
-        <div className="mb-6 flex items-center justify-between">
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-primary">Donation requests</p>
             <h1 className="font-heading text-3xl font-bold text-foreground">All blood donation requests</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {isAdmin
+                ? "View, update, edit, or delete any donation request on PulseLink."
+                : "View and filter requests across PulseLink, and update their status as they progress."}
+            </p>
           </div>
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary"
+          >
+            <ArrowLeft className="h-4 w-4" /> Dashboard
+          </Link>
         </div>
 
-        <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-foreground" htmlFor="statusFilter">Status</label>
-            <select id="statusFilter" value={statusFilter} onChange={(e) => { setPage(1); setStatusFilter(e.target.value as "all" | DonationStatus); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
-              {STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-            </select>
+        {!canManage ? (
+          <div className="rounded-3xl border border-border bg-white p-10 text-center shadow-sm">
+            <p className="font-heading text-xl font-bold text-foreground">Volunteer or admin access required</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              This page is available to volunteers and administrators only.
+            </p>
           </div>
-          <p className="text-sm text-muted-foreground">{total} total</p>
-        </div>
-
-        <div className="space-y-4">
-          {items.length === 0 ? (
-            <div className="rounded-2xl border border-border bg-white p-8 text-center shadow-sm">
-              <p className="text-base font-medium text-foreground">No donation requests found.</p>
+        ) : (
+          <>
+            <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium text-foreground" htmlFor="statusFilter">
+                  Status
+                </label>
+                <select
+                  id="statusFilter"
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setLoading(true);
+                    setPage(1);
+                    setStatusFilter(event.target.value as "all" | DonationStatus);
+                  }}
+                  className="rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none ring-primary focus:ring-2"
+                >
+                  {STATUS_FILTERS.map((filter) => (
+                    <option key={filter.value} value={filter.value}>
+                      {filter.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-sm text-muted-foreground">{total} total requests</p>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+
+            <div className="overflow-x-auto rounded-3xl border border-border bg-white shadow-sm">
+              <table className="w-full min-w-[1080px] text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="px-6 py-4">Recipient name</th>
-                    <th className="px-6 py-4">Requester</th>
-                    <th className="px-6 py-4">Blood group</th>
-                    <th className="px-6 py-4">Location</th>
-                    <th className="px-6 py-4">Date</th>
-                    <th className="px-6 py-4">Status</th>
-                    <th className="px-6 py-4 text-right">Actions</th>
+                    <th className="px-5 py-4">Recipient name</th>
+                    <th className="px-5 py-4">Requester</th>
+                    <th className="px-5 py-4">Blood group</th>
+                    <th className="px-5 py-4">Location</th>
+                    <th className="px-5 py-4">Date &amp; time</th>
+                    <th className="px-5 py-4">Status</th>
+                    <th className="px-5 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {items.map((r) => (
-                    <tr key={r.id} className="hover:bg-muted/30 transition">
-                      <td className="px-6 py-4 font-medium text-foreground">{r.recipientName}</td>
-                      <td className="px-6 py-4 text-muted-foreground">{r.requesterName}</td>
-                      <td className="px-6 py-4">
-                        <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-semibold text-primary">
-                          {r.bloodGroup}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-muted-foreground">
-                        {r.recipientUpazila}, {r.recipientDistrict}
-                      </td>
-                      <td className="px-6 py-4 text-muted-foreground">{r.donationDate}</td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_VARIANT[r.donationStatus]}`}
-                        >
-                          {statusLabel(r.donationStatus)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center gap-1">
-                          {canManage && (
-                            <select
-                              value={r.donationStatus}
-                              onChange={(e) => setStatus(r.id, e.target.value as DonationStatus)}
-                              disabled={saving.has(r.id)}
-                              className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none ring-primary transition focus:ring-2"
+                  {items.map((item) => {
+                    const isBusy = saving.has(item.id);
+                    const isSelf = item.requesterId === user?.id;
+                    return (
+                      <tr key={item.id} className="transition hover:bg-muted/30">
+                        <td className="px-5 py-4">
+                          <p className="font-medium text-foreground">{item.recipientName}</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">{item.hospitalName}</p>
+                        </td>
+                        <td className="px-5 py-4 text-muted-foreground">
+                          <p>{item.requesterName}</p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-semibold text-primary">
+                            {item.bloodGroup}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 text-muted-foreground">
+                          {item.recipientUpazila}, {item.recipientDistrict}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-4 text-muted-foreground">
+                          <p>{item.donationDate}</p>
+                          <p className="text-xs">{item.donationTime}</p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <StatusBadge status={item.donationStatus} />
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <Link
+                              href={`/donation-requests/${item.id}`}
+                              title="View request"
+                              aria-label={`View request for ${item.recipientName}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:bg-secondary"
                             >
-                              {["pending", "inprogress", "done", "canceled"].map((s) => (
-                                <option key={s} value={s}>
-                                  {statusLabel(s as DonationStatus)}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          {isAdmin && (
-                            <button
-                              onClick={() => { setConfirmId(r.id); setConfirmOpen(true); }}
-                              disabled={saving.has(r.id)}
-                              className="ml-2 rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-60 transition"
-                              title="Delete"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
+                              <Eye className="h-3.5 w-3.5" /> View
+                            </Link>
+
+                            {item.donationStatus === "pending" && (
+                              <button
+                                type="button"
+                                onClick={() => void setStatus(item, "inprogress")}
+                                disabled={isBusy || (!isAdmin && isSelf)}
+                                title={
+                                  !isAdmin && isSelf
+                                    ? "You cannot accept your own donation request."
+                                    : "Mark as in progress"
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <HeartHandshake className="h-3.5 w-3.5" /> In progress
+                              </button>
+                            )}
+
+                            {item.donationStatus === "inprogress" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void setStatus(item, "done")}
+                                  disabled={isBusy}
+                                  title="Mark as done"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Done
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void setStatus(item, "canceled")}
+                                  disabled={isBusy}
+                                  title="Cancel request"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" /> Cancel
+                                </button>
+                              </>
+                            )}
+
+                            {isAdmin && (
+                              <>
+                                <Link
+                                  href={`/dashboard/donation-requests/${item.id}/edit`}
+                                  title="Edit request"
+                                  aria-label={`Edit request for ${item.recipientName}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-secondary"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" /> Edit
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDelete(item)}
+                                  disabled={isBusy}
+                                  title="Delete request"
+                                  aria-label={`Delete request for ${item.recipientName}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {items.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">
+                        No donation requests found for this filter.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
-          )}
-        </div>
 
-        <div className="mt-6 flex items-center justify-between rounded-2xl border border-border bg-white p-4 shadow-sm">
-          <button disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Previous</button>
-          <p className="text-sm text-muted-foreground">Page {page} of {totalPages}</p>
-          <button disabled={page >= totalPages || loading} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Next</button>
-        </div>
+            <div className="mt-6 flex items-center justify-between rounded-2xl border border-border bg-white p-4 shadow-sm">
+              <button
+                type="button"
+                disabled={page <= 1 || loading}
+                onClick={() => {
+                    setLoading(true);
+                    setPage((p) => Math.max(1, p - 1));
+                  }}
+                className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <p className="text-sm text-muted-foreground">
+                Page {page} of {totalPages}
+              </p>
+              <button
+                type="button"
+                disabled={page >= totalPages || loading}
+                onClick={() => {
+                    setLoading(true);
+                    setPage((p) => Math.min(totalPages, p + 1));
+                  }}
+                className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </>
+        )}
 
         <ConfirmModal
-          open={confirmOpen}
-          onClose={() => setConfirmOpen(false)}
+          open={Boolean(confirmDelete)}
+          onClose={() => setConfirmDelete(null)}
           title="Confirm delete"
-          description="Are you sure you want to delete this donation request? This cannot be undone."
+          description={
+            confirmDelete
+              ? `Delete the donation request for ${confirmDelete.recipientName}? This cannot be undone.`
+              : ""
+          }
           confirmLabel="Yes, delete"
           variant="danger"
-          busy={saving.has(confirmId || "")}
-          onConfirm={() => confirmId && remove(confirmId)}
+          busy={confirmDelete ? saving.has(confirmDelete.id) : false}
+          onConfirm={() => void remove()}
         />
       </div>
     </main>
