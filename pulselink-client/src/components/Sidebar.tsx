@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   X,
   HeartPulse,
+  Home,
 } from "lucide-react";
 
 type SidebarItem = {
@@ -114,6 +115,18 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile, onToggleCollapse
             </Link>
           );
         })}
+
+        <Link
+          href="/"
+          onClick={onCloseMobile}
+          title="Back to home"
+          className={`mt-3 flex items-center gap-3 rounded-xl border border-border px-3 py-3 text-sm font-semibold text-foreground transition hover:border-primary/30 hover:bg-secondary hover:text-primary ${
+            collapsed ? "md:justify-center" : ""
+          }`}
+        >
+          <Home className="h-5 w-5 shrink-0" />
+          <span className={collapsed ? "md:hidden" : ""}>Back to home</span>
+        </Link>
       </nav>
 
       <div className="shrink-0 border-t border-border p-3">

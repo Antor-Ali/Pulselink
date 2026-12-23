@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Menu, HeartPulse } from "lucide-react";
+import { Home, Menu, HeartPulse } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -37,15 +37,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             Pulse<span className="text-primary">Link</span>
           </span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="rounded-xl border border-border bg-white p-2.5 text-foreground transition hover:bg-secondary"
-          aria-label="Open dashboard navigation"
-          aria-expanded={mobileOpen}
-        >
-          <Menu className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-secondary hover:text-primary"
+            aria-label="Back to home"
+          >
+            <Home className="h-4 w-4" />
+            Home
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="rounded-xl border border-border bg-white p-2.5 text-foreground transition hover:bg-secondary"
+            aria-label="Open dashboard navigation"
+            aria-expanded={mobileOpen}
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </div>
       </header>
 
       <div className={`min-h-screen transition-all duration-300 ${collapsed ? "md:pl-20" : "md:pl-64"}`}>
