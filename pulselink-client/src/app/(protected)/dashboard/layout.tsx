@@ -1,36 +1,56 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
+import { Menu, HeartPulse } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
-import { SidebarToggler } from "@/components/Sidebar";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth >= 768) {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
     <div className="min-h-screen bg-background">
-      <SidebarToggler onToggle={() => setMobileMenuOpen((prev) => !prev)} collapsed={collapsed} />
-      <Sidebar collapsed={collapsed} />
-      <div
-        className={`transition-all duration-300 ${mobileMenuOpen ? "inset-0 fixed z-50 bg-black/40" : ""}`}
-        onClick={() => setMobileMenuOpen(false)}
+      <Sidebar
+        collapsed={collapsed}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+        onToggleCollapse={() => setCollapsed((value) => !value)}
       />
-      <main
-        className={`transition-all duration-300 md:pl-64 min-h-screen py-10 px-4 sm:px-6 lg:px-8 ${mobileMenuOpen ? "inset-0 fixed z-40 bg-background overflow-hidden" : ""}`}
-      >
-        {children}
-      </main>
+
+      {mobileOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation overlay"
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      {/* Mobile-only dashboard header (desktop uses the sidebar, no top navbar). */}
+      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-white px-4 md:hidden">
+        <Link href="/dashboard" className="flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-accent text-white">
+            <HeartPulse className="h-4 w-4" />
+          </span>
+          <span className="font-heading text-lg font-bold text-foreground">
+            Pulse<span className="text-primary">Link</span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(true)}
+          className="rounded-xl border border-border bg-white p-2.5 text-foreground transition hover:bg-secondary"
+          aria-label="Open dashboard navigation"
+          aria-expanded={mobileOpen}
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+      </header>
+
+      <div className={`min-h-screen transition-all duration-300 ${collapsed ? "md:pl-20" : "md:pl-64"}`}>
+        <main>{children}</main>
+      </div>
     </div>
   );
 }
