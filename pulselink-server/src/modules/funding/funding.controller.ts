@@ -19,9 +19,7 @@ export const initFunding = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, {
     statusCode: 201,
     success: true,
-    message: result.demo
-      ? "Demo funding recorded successfully"
-      : "Funding initialized. Complete the SSLcommerz payment to confirm your donation.",
+    message: "Funding initialized. Complete the SSLcommerz payment to confirm your donation.",
     data: result,
   });
 });
@@ -43,47 +41,56 @@ const toClientUrl = (payment: "success" | "failed" | "canceled") => {
 };
 
 export const fundingSuccess = catchAsync(async (req: Request, res: Response) => {
-  const valId = (req.query.val_id ?? req.body.val_id) as string | undefined;
-  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const valId = (req.query.val_id ?? body.val_id) as string | undefined;
+  const tranId = (req.query.tran_id ?? body.tran_id) as string | undefined;
 
-  if (valId) {
-    await fundingService.handleSslcommerzPayment({
+  // A success redirect without SSLcommerz's val_id cannot be trusted.
+  if (!valId) {
+    res.redirect(toClientUrl("failed"));
+    return;
+  }
+
+  try {
+    const result = await fundingService.handleSslcommerzPayment({
       status: "success",
       valId,
       tranId,
-      amount: (req.query.amount ?? req.body.amount) as string | undefined,
-      currency: (req.query.currency ?? req.body.currency) as string | undefined,
-      storeAmount: (req.query.store_amount ?? req.body.store_amount) as string | undefined,
-      cardType: (req.query.card_type ?? req.body.card_type) as string | undefined,
-      bankTranId: (req.query.bank_tran_id ?? req.body.bank_tran_id) as string | undefined,
+      amount: (req.query.amount ?? body.amount) as string | undefined,
+      currency: (req.query.currency ?? body.currency) as string | undefined,
+      storeAmount: (req.query.store_amount ?? body.store_amount) as string | undefined,
+      cardType: (req.query.card_type ?? body.card_type) as string | undefined,
+      bankTranId: (req.query.bank_tran_id ?? body.bank_tran_id) as string | undefined,
     });
-  } else if (tranId) {
-    await fundingService.handleSslcommerzPayment({ status: "success", tranId });
+    res.redirect(toClientUrl(result.status === "success" ? "success" : "failed"));
+  } catch {
+    // Keep the payer on the app instead of showing a raw API error page.
+    res.redirect(toClientUrl("failed"));
   }
-
-  res.redirect(toClientUrl("success"));
 });
 
 export const fundingFail = catchAsync(async (req: Request, res: Response) => {
-  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const tranId = (req.query.tran_id ?? body.tran_id) as string | undefined;
   await fundingService.handleSslcommerzPayment({
+    ...req.query,
+    ...body,
     status: "fail",
     tranId,
-    bankTranId: (req.query.bank_tran_id ?? req.body.bank_tran_id) as string | undefined,
-    ...req.query,
-    ...req.body,
+    bankTranId: (req.query.bank_tran_id ?? body.bank_tran_id) as string | undefined,
   });
   res.redirect(toClientUrl("failed"));
 });
 
 export const fundingCancel = catchAsync(async (req: Request, res: Response) => {
-  const tranId = (req.query.tran_id ?? req.body.tran_id) as string | undefined;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const tranId = (req.query.tran_id ?? body.tran_id) as string | undefined;
   await fundingService.handleSslcommerzPayment({ status: "cancel", tranId });
   res.redirect(toClientUrl("canceled"));
 });
 
 export const fundingIpn = catchAsync(async (req: Request, res: Response) => {
-  const result = await fundingService.handleSslcommerzIpn(req.body as Record<string, unknown>);
+  const result = await fundingService.handleSslcommerzIpn((req.body ?? {}) as Record<string, unknown>);
   sendResponse(res, {
     statusCode: 200,
     success: true,
