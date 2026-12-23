@@ -1,25 +1,43 @@
 ﻿import { createAuthClient } from "better-auth/react";
 
-const deriveBaseURL = () => {
-  // Prefer explicit backend URL. Fallback: derive from API base URL.
-  const explicit = process.env.NEXT_PUBLIC_BETTER_AUTH_URL;
-  const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
-  const fromApi = apiBase ? apiBase.replace(/\/api\/v1\/?$/, "") : undefined;
+const normalize = (value: string) => value.replace(/\/api\/v1\/?$/, "").replace(/\/+$/, "");
 
-  // If both are set and explicit points to the Next app itself, use API-derived URL.
-  if (explicit && fromApi) {
+const getAppOrigin = () => {
+  if (typeof window !== "undefined") return window.location.origin;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  return appUrl ? normalize(appUrl) : "";
+};
+
+const deriveBaseURL = () => {
+  const rawApi = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const appOrigin = getAppOrigin();
+
+  const isRelative = (value: string | undefined) => value === "" || value === "/";
+  const apiBase = isRelative(rawApi)
+    ? appOrigin
+    : rawApi === undefined
+      ? "http://localhost:5000"
+      : normalize(rawApi);
+
+  const rawExplicit = process.env.NEXT_PUBLIC_BETTER_AUTH_URL;
+  const explicit = isRelative(rawExplicit) ? appOrigin : rawExplicit ? normalize(rawExplicit) : "";
+
+  // If an explicit auth URL points at the Next app itself but requests are proxied
+  // to a separate API origin, prefer the API origin so Better Auth calls reach Express.
+  if (explicit && apiBase) {
     try {
       const explicitOrigin = new URL(explicit).origin;
-      const appOrigin = process.env.NEXT_PUBLIC_APP_URL
-        ? new URL(process.env.NEXT_PUBLIC_APP_URL).origin
-        : undefined;
-      if (appOrigin && explicitOrigin === appOrigin) return fromApi;
+      const apiOrigin = new URL(apiBase).origin;
+      const appUrlOrigin = appOrigin ? new URL(appOrigin).origin : undefined;
+      if (appUrlOrigin && explicitOrigin === appUrlOrigin && apiOrigin !== appUrlOrigin) {
+        return apiBase;
+      }
     } catch {
-      // fall through to explicit
+      // ignore malformed optional values and fall through
     }
   }
 
-  return explicit || fromApi || "http://localhost:5000";
+  return explicit || apiBase || "http://localhost:5000";
 };
 
 export const authClient = createAuthClient({

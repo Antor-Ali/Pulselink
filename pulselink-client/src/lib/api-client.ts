@@ -1,6 +1,14 @@
-﻿export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000")
-  .replace(/\/api\/v1\/?$/, "")
-  .replace(/\/$/, "");
+﻿const rawApiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+// - Unset: local development default (Express on :5000).
+// - "/" or "" (empty): same-origin requests (Next.js rewrite proxy to BACKEND_URL).
+// - Absolute URL: direct cross-origin requests to the Express API.
+export const API_BASE_URL =
+  rawApiBase === undefined
+    ? "http://localhost:5000"
+    : rawApiBase === "" || rawApiBase === "/"
+      ? ""
+      : rawApiBase.replace(/\/api\/v1\/?$/, "").replace(/\/+$/, "");
 
 export async function getAuthToken(): Promise<string | null> {
   try {
@@ -8,6 +16,7 @@ export async function getAuthToken(): Promise<string | null> {
       method: "GET",
       credentials: "include",
       headers: { Accept: "application/json" },
+      cache: "no-store",
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { token?: string };
@@ -27,6 +36,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     ...init,
     headers,
     credentials: "include",
+    cache: "no-store",
   });
 
   const contentType = res.headers.get("content-type") || "";
