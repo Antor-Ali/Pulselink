@@ -129,7 +129,7 @@ export default function RegisterPage() {
       toast.success("Account created successfully.");
     }
 
-    router.push("/profile");
+    router.push("/dashboard/profile");
     router.refresh();
   };
 

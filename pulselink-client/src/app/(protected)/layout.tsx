@@ -9,7 +9,7 @@ import Link from "next/link";
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { data: session, isPending } = useSession();
-  const { user, loading, blocked } = useCurrentUser(Boolean(session));
+  const { loading, blocked } = useCurrentUser(Boolean(session));
 
   useEffect(() => {
     if (!isPending && !session) {
