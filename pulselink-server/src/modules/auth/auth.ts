@@ -13,7 +13,7 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
     basePath: "/api/auth",
     secret: env.betterAuthSecret,
     trustedOrigins: env.betterAuthTrustedOrigins,
-    database: mongodbAdapter(db as any),
+    database: mongodbAdapter(db as unknown as Parameters<typeof mongodbAdapter>[0]),
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,
@@ -53,6 +53,22 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            // Prevent blocked accounts from establishing new sessions.
+            const userId = typeof session.userId === "string" ? session.userId : String(session.userId);
+            const ors: Record<string, unknown>[] = [{ id: userId }, { _id: userId }];
+            if (mongoose.Types.ObjectId.isValid(userId) && String(new mongoose.Types.ObjectId(userId)) === userId) {
+              ors.push({ _id: new mongoose.Types.ObjectId(userId) });
+            }
+            const user = await db.collection("user").findOne({ $or: ors }, { projection: { status: 1 } });
+            if (user?.status === "blocked") {
+              throw new APIError("FORBIDDEN", { message: "Account is blocked. Please contact support." });
+            }
+          },
+        },
+      },
       user: {
         create: {
           before: async (user) => {
@@ -87,7 +103,10 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
     advanced: {
       defaultCookieAttributes: {
         httpOnly: true,
-        sameSite: "lax",
+        // Browsers require SameSite=None + Secure when the client and API are on
+        // different sites in production. When using the Next.js same-origin proxy
+        // these attributes still work because the browser only sees the client origin.
+        sameSite: env.nodeEnv === "production" ? "none" : "lax",
         secure: env.nodeEnv === "production",
       },
     },

@@ -1,7 +1,7 @@
 ﻿import cors from "cors";
 import express, { type Application, type Request, type Response } from "express";
 import helmet from "helmet";
-import { toNodeHandler } from "better-auth/node";
+import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
 import { corsOptions } from "./config/cors";
 import { globalErrorHandler } from "./middlewares/globalErrorHandler";
 import { notFound } from "./middlewares/notFound";
@@ -21,37 +21,20 @@ app.use(cors(corsOptions));
 // the custom verifyJWT middleware can verify.
 app.get("/api/auth/token", async (req, res, next) => {
   try {
-    const cookieHeader = req.headers.cookie;
-    if (!cookieHeader || typeof cookieHeader !== "string") {
-      return res.status(401).json({ success: false, message: "Unauthorized: no session cookie" });
+    // Resolve the signed session cookie through Better Auth itself so the
+    // production cookie prefix/signature format is handled correctly.
+    const session = await getAuth().api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+    if (!session?.user) {
+      return res.status(401).json({ success: false, message: "Unauthorized: session not found or expired" });
     }
-
-    const match = cookieHeader.match(/better-auth\.session_token=([^;]+)/);
-    if (!match) {
-      return res.status(401).json({ success: false, message: "Unauthorized: no session token" });
-    }
-
-    // Cookie value is "sessionToken.signature"; use the first part as the token ID.
-    const sessionToken = match[1].split(".")[0];
 
     const db = mongoose.connection.db;
     if (!db) throw new Error("Database connection is not available.");
 
-    // Better Auth stores sessions in the "session" collection.
-    const session = await db.collection("session").findOne({ token: sessionToken });
-    if (!session) {
-      return res.status(401).json({ success: false, message: "Unauthorized: session not found" });
-    }
-
-    // Check expiry
-    const expiresAt = new Date(session.expiresAt);
-    if (expiresAt < new Date()) {
-      return res.status(401).json({ success: false, message: "Unauthorized: session expired" });
-    }
-
-    // Look up the user (handles both string _id and ObjectId _id).
-    const userId = session.userId;
-    const userFilters: Record<string, unknown>[] = [{ _id: userId }, { id: userId }];
+    const userId = session.user.id;
+    const userFilters: Record<string, unknown>[] = [{ id: userId }, { _id: userId }];
     if (mongoose.Types.ObjectId.isValid(userId) && String(new mongoose.Types.ObjectId(userId)) === userId) {
       userFilters.push({ _id: new mongoose.Types.ObjectId(userId) });
     }
@@ -59,8 +42,11 @@ app.get("/api/auth/token", async (req, res, next) => {
     if (!user) {
       return res.status(401).json({ success: false, message: "Unauthorized: user not found" });
     }
+    if (user.status === "blocked") {
+      return res.status(403).json({ success: false, message: "Account is blocked. Please contact support." });
+    }
 
-    const userIdStr = typeof session.userId === "string" ? session.userId : session.userId.toString();
+    const userIdStr = typeof user.id === "string" ? user.id : String(user._id);
 
     const token = await signJwt({
       sub: userIdStr,

@@ -1,7 +1,6 @@
 ﻿import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
 import { AppError } from "../utils/AppError";
-import { env } from "../config";
 import { verifyJwt as localVerifyJwt } from "../lib/jwt";
 
 export type AuthJwtPayload = {
@@ -40,19 +39,6 @@ const buildIdFilter = (id: string) => {
     ors.push({ _id: new mongoose.Types.ObjectId(id) });
   }
   return { $or: ors };
-};
-
-const getActiveUser = async (id: string) => {
-  const user = await getUserCollection().findOne(buildIdFilter(id), {
-    projection: { password: 0 },
-  });
-  if (!user) {
-    throw new AppError(401, "Unauthorized: user no longer exists.");
-  }
-  if (user.status === "blocked") {
-    throw new AppError(403, "Account is blocked. Please contact support.");
-  }
-  return user;
 };
 
 export const verifyJWT = async (req: Request, _res: Response, next: NextFunction) => {
