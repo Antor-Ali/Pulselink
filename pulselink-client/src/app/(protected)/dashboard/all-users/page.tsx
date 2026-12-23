@@ -1,242 +1,325 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useCurrentUser } from "@/lib/use-current-user";
-import { listUsers, updateUserStatus, updateUserRole } from "@/services/user.service";
-import type { UserProfile } from "@/types/user";
-import { toast } from "sonner";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { MoreHorizontal, User, ShieldCheck, Users as UsersIcon, LogOut, Eye } from "lucide-react";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { toast } from "sonner";
+import { ArrowLeft, Ban, CheckCircle2, ShieldCheck, UserCog } from "lucide-react";
 
-const STATUS_FILTERS: { label: string; value: "all" | "active" | "blocked" }[] = [
-  { label: "All", value: "all" },
+import { Avatar } from "@/components/ui/Avatar";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useCurrentUser } from "@/lib/use-current-user";
+import { listUsers, updateUserRole, updateUserStatus } from "@/services/user.service";
+import type { AccountStatus, Role, UserProfile } from "@/types/user";
+
+const STATUS_FILTERS: { label: string; value: "all" | AccountStatus }[] = [
+  { label: "All statuses", value: "all" },
   { label: "Active", value: "active" },
   { label: "Blocked", value: "blocked" },
 ];
 
+const ROLE_LABEL: Record<Role, string> = {
+  donor: "Donor",
+  volunteer: "Volunteer",
+  admin: "Admin",
+};
+
+const ROLE_BADGE: Record<Role, string> = {
+  donor: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  volunteer: "border-blue-200 bg-blue-50 text-blue-700",
+  admin: "border-rose-200 bg-rose-50 text-rose-700",
+};
+
+const STATUS_BADGE: Record<AccountStatus, string> = {
+  active: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  blocked: "border-rose-200 bg-rose-50 text-rose-700",
+};
+
 export default function AllUsersPage() {
-  const { user } = useCurrentUser();
-  const router = useRouter();
+  const { user, loading: userLoading } = useCurrentUser();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "blocked">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | AccountStatus>("all");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [saving, setSaving] = useState<Set<string>>(new Set());
-  const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [confirmAction, setConfirmAction] = useState<"block" | "unblock" | "delete">("block");
-  const limit = 10;
+  const [confirmUser, setConfirmUser] = useState<UserProfile | null>(null);
 
   const isAdmin = user?.role === "admin";
 
-  const load = async (p = page, s = statusFilter) => {
-    setLoading(true);
+  const load = useCallback(async (p: number, s: "all" | AccountStatus) => {
     try {
       const res = await listUsers({ page: p, limit: 10, status: s === "all" ? undefined : s });
       setUsers(res.data.users);
       setTotalPages(res.data.pagination.totalPages);
       setTotal(res.data.pagination.total);
-    } catch {
-      toast.error("Failed to load users.");
+    } catch (err) {
+      const code = (err as Error & { status?: number }).status;
+      if (code === 403) {
+        toast.error("Only administrators can view users.");
+      } else {
+        toast.error(err instanceof Error ? err.message : "Failed to load users.");
+      }
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (userLoading || !isAdmin) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await listUsers({
+          page,
+          limit: 10,
+          status: statusFilter === "all" ? undefined : statusFilter,
+        });
+        if (!active) return;
+        setUsers(res.data.users);
+        setTotalPages(res.data.pagination.totalPages);
+        setTotal(res.data.pagination.total);
+      } catch (err) {
+        if (!active) return;
+        const code = (err as Error & { status?: number }).status;
+        if (code === 403) {
+          toast.error("Only administrators can view users.");
+        } else {
+          toast.error(err instanceof Error ? err.message : "Failed to load users.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [userLoading, isAdmin, page, statusFilter]);
+
+  const setBusy = (id: string, busy: boolean) => {
+    setSaving((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   };
 
-  useEffect(() => { load(page, statusFilter); }, [page, statusFilter]);
-
-  const toggleStatus = async (u: UserProfile) => {
-    if (u.id === user?.id) {
-      toast.error("You cannot block your own account.");
-      return;
-    }
-    setMenuOpen(null);
-    setConfirmId(u.id);
-    setConfirmAction(u.status === "active" ? "block" : "unblock");
-    setConfirmOpen(true);
-  };
-
-  const confirmStatusChange = async () => {
-    if (!confirmId) return;
-    const u = users.find((x) => x.id === confirmId);
-    if (!u) return;
-    setSaving((prev) => new Set([...prev, confirmId]));
+  const applyStatusChange = async () => {
+    const target = confirmUser;
+    if (!target) return;
+    const nextStatus: AccountStatus = target.status === "active" ? "blocked" : "active";
+    setConfirmOpen(false);
+    setBusy(target.id, true);
     try {
-      const next = u.status === "active" ? "blocked" : "active";
-      await updateUserStatus(confirmId, next);
-      setUsers((list) => list.map((x) => (x.id === confirmId ? { ...x, status: next } : x)));
-      toast.success(`Account ${next}.`);
-    } catch {
-      toast.error("Failed to update account status.");
+      const res = await updateUserStatus(target.id, nextStatus);
+      setUsers((list) => list.map((item) => (item.id === target.id ? res.data.user : item)));
+      toast.success(
+        nextStatus === "blocked"
+          ? `${target.name || target.email} has been blocked.`
+          : `${target.name || target.email} has been unblocked.`,
+      );
+      await load(page, statusFilter);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update account status.");
     } finally {
-      setSaving((prev) => {
-        const next = new Set(prev);
-        next.delete(confirmId);
-        return next;
-      });
-      setConfirmOpen(false);
-      setConfirmId(null);
+      setBusy(target.id, false);
+      setConfirmUser(null);
     }
   };
 
-  const changeRole = async (u: UserProfile, role: "donor" | "volunteer" | "admin") => {
-    if (!isAdmin) return;
-    setMenuOpen(null);
-    setSaving((prev) => new Set([...prev, u.id]));
+  const changeRole = async (target: UserProfile, role: "volunteer" | "admin") => {
+    setBusy(target.id, true);
     try {
-      await updateUserRole(u.id, role as "volunteer" | "admin");
-      setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, role } : x)));
-      toast.success(`Role updated to ${role}.`);
-    } catch {
-      toast.error("Failed to update role.");
+      const res = await updateUserRole(target.id, role);
+      setUsers((list) => list.map((item) => (item.id === target.id ? res.data.user : item)));
+      toast.success(`${target.name || target.email} is now ${ROLE_LABEL[role].toLowerCase()}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update role.");
     } finally {
-      setSaving((prev) => {
-        const next = new Set(prev);
-        next.delete(u.id);
-        return next;
-      });
+      setBusy(target.id, false);
     }
   };
 
-  if (loading) {
+  if (userLoading || (isAdmin && loading && users.length === 0)) {
     return (
       <main className="min-h-screen bg-background px-4 py-10">
-        <div className="mx-auto max-w-5xl rounded-3xl border border-border bg-white p-8 text-sm text-muted-foreground shadow-sm">Loading users...</div>
+        <div className="mx-auto max-w-6xl rounded-3xl border border-border bg-white p-8 text-sm text-muted-foreground shadow-sm">
+          Loading users...
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_#FCE7F3_0%,_#FAFAFA_45%,_#FAFAFA_100%)] px-4 py-10">
+    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_#FCE7F3_0%,_#FAFAFA_45%,_#FAFAFA_100%)] px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-7xl">
-        <div className="mb-6 flex items-center justify-between">
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-sm font-semibold uppercase tracking-wide text-primary">User management</p>
             <h1 className="font-heading text-3xl font-bold text-foreground">All users</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Review accounts, block or unblock users, and manage volunteer or admin roles.
+            </p>
           </div>
-          {!isAdmin && (
-            <p className="text-sm text-muted-foreground">Admin access required.</p>
-          )}
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary"
+          >
+            <ArrowLeft className="h-4 w-4" /> Dashboard
+          </Link>
         </div>
 
         {!isAdmin ? (
-          <div className="rounded-3xl border border-border bg-white p-8 text-center shadow-sm">
-            <p className="text-muted-foreground">Only administrators can manage user accounts.</p>
+          <div className="rounded-3xl border border-border bg-white p-10 text-center shadow-sm">
+            <p className="font-heading text-xl font-bold text-foreground">Admin access required</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Only administrators can manage user accounts.
+            </p>
           </div>
         ) : (
           <>
             <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2">
-                <label className="text-sm font-medium text-foreground" htmlFor="statusFilter">Status</label>
-                <select id="statusFilter" value={statusFilter} onChange={(e) => { setPage(1); setStatusFilter(e.target.value as "all" | "active" | "blocked"); }} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
-                  {STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                <label className="text-sm font-medium text-foreground" htmlFor="statusFilter">
+                  Status
+                </label>
+                <select
+                  id="statusFilter"
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setLoading(true);
+                    setPage(1);
+                    setStatusFilter(event.target.value as "all" | AccountStatus);
+                  }}
+                  className="rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none ring-primary focus:ring-2"
+                >
+                  {STATUS_FILTERS.map((filter) => (
+                    <option key={filter.value} value={filter.value}>
+                      {filter.label}
+                    </option>
+                  ))}
                 </select>
               </div>
-              <p className="text-sm text-muted-foreground">{total} total</p>
+              <p className="text-sm text-muted-foreground">{total} total users</p>
             </div>
 
-            <div className="rounded-3xl border border-border bg-white shadow-sm overflow-hidden">
-              <table className="w-full text-sm">
+            <div className="overflow-x-auto rounded-3xl border border-border bg-white shadow-sm">
+              <table className="w-full min-w-[960px] text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="px-6 py-4">Avatar</th>
-                    <th className="px-6 py-4">Name</th>
-                    <th className="px-6 py-4">Email</th>
-                    <th className="px-6 py-4">Role</th>
-                    <th className="px-6 py-4">Status</th>
-                    <th className="px-6 py-4 text-right">Actions</th>
+                    <th className="px-5 py-4">Avatar</th>
+                    <th className="px-5 py-4">Name</th>
+                    <th className="px-5 py-4">Email</th>
+                    <th className="px-5 py-4">Role</th>
+                    <th className="px-5 py-4">Status</th>
+                    <th className="px-5 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-muted/30 transition">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          {u.image && (
-                            <img src={u.image} className="h-8 w-8 rounded-full object-cover" alt="" />
+                  {users.map((item) => {
+                    const isSelf = item.id === user?.id;
+                    const isBusy = saving.has(item.id);
+                    return (
+                      <tr key={item.id} className="transition hover:bg-muted/30">
+                        <td className="px-5 py-4">
+                          <Avatar src={item.image} name={item.name || item.email} size="sm" />
+                        </td>
+                        <td className="px-5 py-4 font-medium text-foreground">
+                          <span>{item.name || "—"}</span>
+                          {isSelf && (
+                            <span className="ml-2 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                              You
+                            </span>
                           )}
-                          {!u.image && (
-                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-primary">
-                              {(u.name || "U").charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <span className="font-medium text-foreground">{u.name}</span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 text-muted-foreground">{u.email}</td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                            u.role === "admin"
-                              ? "bg-rose-50 text-rose-700 border-rose-100"
-                              : u.role === "volunteer"
-                                ? "bg-blue-50 text-blue-700 border-blue-100"
-                                : "bg-emerald-50 text-emerald-700 border-emerald-100"
-                          }`}
-                        >
-                          {u.role.charAt(0).toUpperCase() + u.role.slice(1)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
-                            u.status === "active"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-                              : "bg-rose-50 text-rose-700 border-rose-100"
-                          }`}
-                        >
-                          {u.status.charAt(0).toUpperCase() + u.status.slice(1)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="relative inline-block">
-                          <button
-                            onClick={() => setMenuOpen(menuOpen === u.id ? null : u.id)}
-                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary transition"
-                            title="More actions"
+                        </td>
+                        <td className="px-5 py-4 text-muted-foreground">{item.email}</td>
+                        <td className="px-5 py-4">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold ${ROLE_BADGE[item.role]}`}
                           >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                          {menuOpen === u.id && (
-                            <div className="absolute right-0 mt-2 w-48 rounded-xl border border-border bg-white p-1 shadow-lg z-20">
-                              <div className="flex items-center gap-3 px-4 py-2 text-sm text-foreground hover:bg-secondary hover:text-primary cursor-pointer" onClick={(e) => { e.stopPropagation(); toggleStatus(u); }}>
-                                <span className="flex items-center gap-2">
-                                  {u.status === "active" ? (
-                                    <div className="h-4 w-4 rounded-full bg-rose-500" />
-                                  ) : (
-                                    <div className="h-4 w-4 rounded-full bg-emerald-500" />
-                                  )}
-                                  {u.status === "active" ? "Block" : "Unblock"}
-                                </span>
-                              </div>
-                              {u.role !== "admin" && (
-                                <div className="flex items-center gap-3 px-4 py-2 text-sm text-foreground hover:bg-secondary hover:text-primary cursor-pointer" onClick={(e) => { e.stopPropagation(); changeRole(u, "volunteer"); }}>
-                                  <ShieldCheck className="h-4 w-4" /> Make volunteer
-                                </div>
+                            {ROLE_LABEL[item.role]}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold capitalize ${STATUS_BADGE[item.status]}`}
+                          >
+                            {item.status}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSelf) {
+                                  toast.error("You cannot change your own account status.");
+                                  return;
+                                }
+                                setConfirmUser(item);
+                                setConfirmOpen(true);
+                              }}
+                              disabled={isBusy || isSelf}
+                              title={
+                                isSelf
+                                  ? "You cannot change your own account status"
+                                  : item.status === "active"
+                                    ? "Block user"
+                                    : "Unblock user"
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                                item.status === "active"
+                                  ? "border-rose-200 text-rose-600 hover:bg-rose-50"
+                                  : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                              }`}
+                            >
+                              {item.status === "active" ? (
+                                <>
+                                  <Ban className="h-3.5 w-3.5" /> Block
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Unblock
+                                </>
                               )}
-                              {u.role !== "admin" && (
-                                <div className="flex items-center gap-3 px-4 py-2 text-sm text-foreground hover:bg-secondary hover:text-primary cursor-pointer" onClick={(e) => { e.stopPropagation(); changeRole(u, "admin"); }}>
-                                  <UsersIcon className="h-4 w-4" /> Make admin
-                                </div>
-                              )}
-                              <div className="flex items-center gap-3 px-4 py-2 text-sm text-foreground hover:bg-secondary hover:text-primary cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push("/dashboard/profile"); }}>
-                                <Eye className="h-4 w-4" /> View profile
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void changeRole(item, "volunteer")}
+                              disabled={isBusy || isSelf || item.role === "volunteer"}
+                              title={
+                                isSelf
+                                  ? "You cannot change your own role"
+                                  : "Make Volunteer"
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" /> Make Volunteer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void changeRole(item, "admin")}
+                              disabled={isBusy || isSelf || item.role === "admin"}
+                              title={
+                                isSelf
+                                  ? "You cannot change your own role"
+                                  : "Make Admin"
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 px-2.5 py-1.5 text-xs font-semibold text-violet-700 transition hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <UserCog className="h-3.5 w-3.5" /> Make Admin
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {users.length === 0 && (
                     <tr>
                       <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground">
-                        No users found.
+                        No users found for this filter.
                       </td>
                     </tr>
                   )}
@@ -245,22 +328,51 @@ export default function AllUsersPage() {
             </div>
 
             <div className="mt-6 flex items-center justify-between rounded-2xl border border-border bg-white p-4 shadow-sm">
-              <button disabled={page <= 1 || loading} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Previous</button>
-              <p className="text-sm text-muted-foreground">Page {page} of {totalPages}</p>
-              <button disabled={page >= totalPages || loading} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50">Next</button>
+              <button
+                type="button"
+                disabled={page <= 1 || loading}
+                onClick={() => {
+                  setLoading(true);
+                  setPage((p) => Math.max(1, p - 1));
+                }}
+                className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <p className="text-sm text-muted-foreground">
+                Page {page} of {totalPages}
+              </p>
+              <button
+                type="button"
+                disabled={page >= totalPages || loading}
+                onClick={() => {
+                  setLoading(true);
+                  setPage((p) => Math.min(totalPages, p + 1));
+                }}
+                className="rounded-xl border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+              >
+                Next
+              </button>
             </div>
           </>
         )}
 
         <ConfirmModal
           open={confirmOpen}
-          onClose={() => setConfirmOpen(false)}
-          title={confirmAction === "block" ? "Confirm block" : "Confirm unblock"}
-          description={confirmAction === "block" ? "Are you sure you want to block this user?" : "Are you sure you want to unblock this user?"}
-          confirmLabel={confirmAction === "block" ? "Yes, block" : "Yes, unblock"}
-          variant="danger"
-          busy={saving.has(confirmId || "")}
-          onConfirm={confirmStatusChange}
+          onClose={() => {
+            setConfirmOpen(false);
+            setConfirmUser(null);
+          }}
+          title={confirmUser?.status === "active" ? "Confirm block" : "Confirm unblock"}
+          description={
+            confirmUser?.status === "active"
+              ? `Are you sure you want to block ${confirmUser?.name || confirmUser?.email}? They will not be able to log in or use PulseLink.`
+              : `Are you sure you want to unblock ${confirmUser?.name || confirmUser?.email}? They will regain access to PulseLink.`
+          }
+          confirmLabel={confirmUser?.status === "active" ? "Yes, block" : "Yes, unblock"}
+          variant={confirmUser?.status === "active" ? "danger" : "primary"}
+          busy={confirmUser ? saving.has(confirmUser.id) : false}
+          onConfirm={() => void applyStatusChange()}
         />
       </div>
     </main>
