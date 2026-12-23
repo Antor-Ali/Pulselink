@@ -6,6 +6,8 @@ import { fundingSuccess, fundingFail, fundingCancel, fundingIpn } from "./fundin
 const router = Router();
 
 router.post("/init", verifyJWT, initFunding);
+// Convenience alias used by clients that POST directly to /api/fundings.
+router.post("/", verifyJWT, initFunding);
 router.get("/", verifyJWT, listFundings);
 
 // SSLcommerz gateway callbacks (no auth; validated server-side).

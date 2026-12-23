@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import { AppError } from "../../utils/AppError";
-import { env } from "../../config";
 import { sslcommerz, isSslcommerzConfigured } from "../../config/sslcommerz";
 import { FundingModel, type Funding } from "./funding.model";
 import { type CreateFundingInput } from "./funding.validation";
@@ -63,27 +62,30 @@ const toDto = (doc: Funding): FundingDto => ({
   updatedAt: new Date(doc.updatedAt).toISOString(),
 });
 
+// The public funding ledger only needs supporter name, amount and date.
+// Emails, gateway session keys and internal responses stay private.
+const toLedgerDto = (doc: Funding) => {
+  const dto = toDto(doc);
+  return {
+    id: dto.id,
+    userId: dto.userId,
+    userName: dto.userName,
+    amount: dto.amount,
+    currency: dto.currency,
+    status: dto.status,
+    provider: dto.provider,
+    transactionId: dto.transactionId,
+    paidAt: dto.paidAt,
+    createdAt: dto.createdAt,
+    updatedAt: dto.updatedAt,
+  };
+};
+
 const getUser = async (userId: string) => {
   const user = await getUserCollection().findOne(buildIdFilter(userId), { projection: { password: 0 } });
   if (!user) throw new AppError(401, "Unauthorized: user not found.");
   if (user.status === "blocked") throw new AppError(403, "Blocked users cannot give funding.");
   return user;
-};
-
-const createDemoFunding = async (userId: string, user: Record<string, unknown>, amount: number) => {
-  const transactionId = `DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const doc = await FundingModel.create({
-    userId,
-    userName: typeof user.name === "string" ? user.name : "PulseLink supporter",
-    userEmail: typeof user.email === "string" ? user.email : "",
-    amount,
-    currency: "BDT",
-    status: "success",
-    provider: "demo",
-    transactionId,
-    paidAt: new Date(),
-  });
-  return { funding: toDto(doc.toObject() as Funding), demo: true };
 };
 
 const createSslcommerzSession = async (fundingId: string, amount: number, user: Record<string, unknown>) => {
@@ -164,7 +166,7 @@ const validateSslcommerzTransaction = async (valId: string): Promise<Record<stri
 
   const response = await fetch(`${sslcommerz.validationUrl}?${body.toString()}`, { method: "GET" });
   const text = await response.text();
-  let data: Record<string, unknown> = {};
+  let data: Record<string, unknown>;
   try {
     data = JSON.parse(text) as Record<string, unknown>;
   } catch {
@@ -179,12 +181,15 @@ const validateSslcommerzTransaction = async (valId: string): Promise<Record<stri
 
 export type FundingCreationResult = {
   funding: FundingDto;
-  checkoutUrl?: string;
-  demo: boolean;
+  checkoutUrl: string;
 };
 
 export const fundingService = {
   async create(userId: string, payload: CreateFundingInput): Promise<FundingCreationResult> {
+    if (!isSslcommerzConfigured()) {
+      throw new AppError(503, "SSLcommerz is not configured on the server. Funding is temporarily unavailable.");
+    }
+
     const user = await getUser(userId);
     const amount = Math.round((payload.amount + Number.EPSILON) * 100) / 100;
     const resolvedUserId = typeof user.id === "string" ? user.id : String(user._id ?? userId);
@@ -196,35 +201,19 @@ export const fundingService = {
       amount,
       currency: "BDT",
       status: "pending",
-      provider: env.paymentDemo || !isSslcommerzConfigured() ? "demo" : "sslcommerz",
+      provider: "sslcommerz",
     });
 
-    if (env.paymentDemo || !isSslcommerzConfigured()) {
-      await FundingModel.updateOne(
-        { _id: funding._id },
-        {
-          $set: {
-            status: "success",
-            provider: "demo",
-            transactionId: `DEMO-${Date.now()}`,
-            paidAt: new Date(),
-          },
-        },
-      );
-      const doc = await FundingModel.findById(funding._id);
-      return { funding: toDto(doc!.toObject() as Funding), demo: true };
-    }
-
     try {
-      const { gatewayPageUrl } = await createSslcommerzSession(String(funding._id), amount, user);
+      const { gatewayPageUrl, sessionKey } = await createSslcommerzSession(String(funding._id), amount, user);
       await FundingModel.updateOne(
         { _id: funding._id },
-        { $set: { sessionKey: String(funding._id), transactionId: String(funding._id) } },
+        { $set: { sessionKey, transactionId: String(funding._id) } },
       );
+      const updated = await FundingModel.findById(funding._id);
       return {
-        funding: toDto(funding.toObject() as Funding),
+        funding: toDto((updated ?? funding).toObject() as Funding),
         checkoutUrl: gatewayPageUrl,
-        demo: false,
       };
     } catch (error) {
       await FundingModel.deleteOne({ _id: funding._id });
@@ -233,8 +222,9 @@ export const fundingService = {
   },
 
   async list() {
-    const docs = await FundingModel.find({}).sort({ createdAt: -1 }).limit(200).exec();
-    return docs.map((doc) => toDto(doc.toObject() as Funding));
+    // Only settled successful contributions are shown on the funding ledger.
+    const docs = await FundingModel.find({ status: "success" }).sort({ createdAt: -1 }).limit(200).exec();
+    return docs.map((doc) => toLedgerDto(doc.toObject() as Funding));
   },
 
   async totalSuccessful() {
@@ -246,6 +236,7 @@ export const fundingService = {
   },
 
   async markSuccess(fundingId: string, transactionId?: string, gatewayResponse?: Record<string, unknown>) {
+    if (!mongoose.Types.ObjectId.isValid(fundingId)) return false;
     const result = await FundingModel.updateOne(
       { _id: fundingId, status: "pending" },
       {
@@ -262,8 +253,10 @@ export const fundingService = {
   },
 
   async markFailed(fundingId: string, transactionId?: string, gatewayResponse?: Record<string, unknown>) {
+    if (!mongoose.Types.ObjectId.isValid(fundingId)) return false;
     const result = await FundingModel.updateOne(
-      { _id: fundingId, status: { $in: ["pending", "success"] } },
+      // Never downgrade an already verified successful payment.
+      { _id: fundingId, status: "pending" },
       {
         $set: {
           status: "failed",
@@ -291,7 +284,25 @@ export const fundingService = {
   }): Promise<SslcommerzPaymentResult> {
     if (params.status === "success" && params.valId) {
       const validation = await validateSslcommerzTransaction(String(params.valId));
-      const tranId = String(params.tranId || validation.tran_id || params.valId);
+      const gatewayTranId = String(validation.tran_id ?? "");
+      const tranId = String(params.tranId || gatewayTranId);
+      if (!tranId || !mongoose.Types.ObjectId.isValid(tranId)) {
+        throw new AppError(400, "Payment transaction id is invalid.");
+      }
+      if (params.tranId && gatewayTranId && params.tranId !== gatewayTranId) {
+        throw new AppError(400, "Payment transaction id does not match.");
+      }
+
+      const funding = await FundingModel.findById(tranId);
+      if (!funding) throw new AppError(404, "Funding record was not found for this payment.");
+      const paidAmount = Number(validation.amount);
+      if (!Number.isFinite(paidAmount) || Math.round(paidAmount * 100) !== Math.round(funding.amount * 100)) {
+        throw new AppError(400, "Payment amount does not match the funding record.");
+      }
+      if (validation.currency && String(validation.currency).toUpperCase() !== funding.currency) {
+        throw new AppError(400, "Payment currency does not match the funding record.");
+      }
+
       const updated = await fundingService.markSuccess(tranId, String(validation.bank_tran_id || ""), validation);
       return { status: "success", updated, validation };
     }
@@ -312,10 +323,18 @@ export const fundingService = {
   async handleSslcommerzIpn(body: Record<string, unknown>): Promise<SslcommerzIpnResult> {
     const status = String(body.status ?? "");
     const tranId = String(body.tran_id ?? "");
+    const valId = String(body.val_id ?? "");
 
     if (status === "VALID") {
-      const updated = await fundingService.markSuccess(tranId, String(body.bank_tran_id ?? ""), body);
-      return { received: true, updated, status: "success" };
+      // Never trust an unverified IPN payload: validate val_id with SSLcommerz first.
+      if (!valId) return { received: true, updated: false, status: "ignored" };
+      const result = await fundingService.handleSslcommerzPayment({
+        status: "success",
+        valId,
+        tranId,
+        bankTranId: typeof body.bank_tran_id === "string" ? body.bank_tran_id : undefined,
+      });
+      return { received: true, updated: result.updated, status: "success" };
     }
 
     if (status === "FAILED" || status === "CANCELLED") {

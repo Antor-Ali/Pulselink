@@ -17,10 +17,8 @@ const envSchema = z.object({
   BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
 // Optional: server-side only. Never expose to frontend. Empty string treated as missing.
   IMAGEBB_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
-  // Payment demo fallback (used when SSLcommerz keys are not configured).
-  PAYMENT_DEMO: z.enum(["true", "false"]).default("true"),
   APP_URL: z.string().url().optional(),
-  // Optional AI provider (OpenAI-compatible chat completions endpoint).
+  // Optional server-side AI provider (OpenAI-compatible chat completions endpoint).
   AI_API_URL: z.string().url().optional(),
   AI_API_KEY: z.string().trim().min(1).optional().or(z.literal("")),
   AI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
@@ -76,7 +74,6 @@ imagebbApiKey: parsed.data.IMAGEBB_API_KEY || undefined,
   sslcommerzFailUrl: parsed.data.SSLCOMMERZ_FAIL_URL || undefined,
   sslcommerzCancelUrl: parsed.data.SSLCOMMERZ_CANCEL_URL || undefined,
   sslcommerzIpnUrl: parsed.data.SSLCOMMERZ_IPN_URL || undefined,
-  paymentDemo: parsed.data.PAYMENT_DEMO === "true",
   appUrl: parsed.data.APP_URL || parsed.data.CLIENT_URL,
   aiApiUrl: parsed.data.AI_API_URL,
   aiApiKey: parsed.data.AI_API_KEY || undefined,

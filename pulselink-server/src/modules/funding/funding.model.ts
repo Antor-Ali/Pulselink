@@ -29,7 +29,7 @@ const fundingSchema = new Schema<Funding>(
     amount: { type: Number, required: true, min: 1 },
     currency: { type: String, required: true, default: "BDT", enum: ["BDT"] },
     status: { type: String, required: true, enum: FUNDING_STATUSES, default: "pending", index: true },
-    provider: { type: String, required: true, enum: ["sslcommerz", "demo"], default: "demo" },
+    provider: { type: String, required: true, enum: ["sslcommerz", "demo"], default: "sslcommerz" },
     transactionId: { type: String, trim: true },
     sessionKey: { type: String, trim: true },
     gatewayResponse: { type: String, trim: true },
