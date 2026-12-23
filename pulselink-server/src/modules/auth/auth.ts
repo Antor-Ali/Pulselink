@@ -1,6 +1,5 @@
 ﻿import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
-import { jwt } from "better-auth/plugins";
 import mongoose from "mongoose";
 import { APIError } from "better-auth/api";
 import { env } from "../../config";
@@ -110,26 +109,6 @@ const createAuth = (db: NonNullable<typeof mongoose.connection.db>) =>
         secure: env.nodeEnv === "production",
       },
     },
-    plugins: [
-      jwt({
-        jwt: {
-          issuer: env.betterAuthUrl,
-          audience: env.betterAuthUrl,
-          expirationTime: "15m",
-          definePayload: ({ user }) => {
-            const role = (user as { role?: unknown }).role;
-            const status = (user as { status?: unknown }).status;
-            return {
-              id: user.id,
-              email: user.email,
-              name: user.name,
-              role: typeof role === "string" ? role : "donor",
-              status: typeof status === "string" ? status : "active",
-            };
-          },
-        },
-      }),
-    ],
   });
 
 export type Auth = ReturnType<typeof createAuth>;
