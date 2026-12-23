@@ -2,16 +2,19 @@ import { apiFetch } from "@/lib/api-client";
 
 type ApiEnvelope<T> = { success: boolean; message: string; data: T };
 
+export type FundingStatus = "pending" | "success" | "failed" | "canceled";
+
 export type Funding = {
   id: string;
   userId: string;
   userName: string;
-  userEmail: string;
+  userEmail?: string;
   amount: number;
   currency: string;
-  status: "pending" | "success" | "failed";
+  status: FundingStatus;
   provider: "sslcommerz" | "demo";
   transactionId?: string | null;
+  paidAt?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -24,12 +27,11 @@ export type FundingListResponse = {
 
 export type CreateFundingResponse = {
   funding: Funding;
-  checkoutUrl?: string;
-  demo: boolean;
+  checkoutUrl: string;
 };
 
 export async function createFunding(amount: number) {
-  return apiFetch<ApiEnvelope<CreateFundingResponse>>("/api/fundings", {
+  return apiFetch<ApiEnvelope<CreateFundingResponse>>("/api/fundings/init", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ amount }),
