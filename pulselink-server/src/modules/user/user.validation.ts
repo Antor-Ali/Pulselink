@@ -74,11 +74,12 @@ export const donorSearchQuerySchema = z
   .superRefine((data, ctx) => {
     const hasDistrict = typeof data.district === "string";
     const hasUpazila = typeof data.upazila === "string";
-    if (hasDistrict !== hasUpazila) {
+    // Searching by district alone (without narrowing to an upazila) is allowed.
+    if (hasUpazila && !hasDistrict) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "District and upazila must be provided together.",
-        path: hasDistrict ? ["upazila"] : ["district"],
+        message: "Select a district before choosing an upazila.",
+        path: ["district"],
       });
     }
     if (hasDistrict && hasUpazila && data.district && data.upazila) {

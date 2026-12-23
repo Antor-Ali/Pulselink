@@ -172,7 +172,7 @@ async setAvatar(userId: string, imageUrl: string): Promise<SafeUserProfile> {
     ]);
 
     return {
-      items: items.map((user) => toSafeUser(user as Record<string, unknown>)),
+      users: items.map((user) => toSafeUser(user as Record<string, unknown>)),
       pagination: {
         page: opts.page,
         limit: opts.limit,
@@ -205,6 +205,29 @@ async setAvatar(userId: string, imageUrl: string): Promise<SafeUserProfile> {
     );
     const doc = (updated as unknown as { value?: Record<string, unknown> } | null)?.value ?? (updated as unknown as Record<string, unknown> | null);
     if (!doc) throw new AppError(404, "User not found.");
+
+    if (status === "blocked") {
+      // Revoke active sessions immediately when an account is blocked.
+      try {
+        const db = mongoose.connection.db;
+        if (db) {
+          const ids = Array.from(
+            new Set(
+              [targetId, getUserId(targetDoc), String(targetDoc._id ?? "")]
+                .filter(Boolean)
+                .flatMap((value) => {
+                  const asString = String(value);
+                  return [value, asString];
+                }),
+            ),
+          );
+          await db.collection("session").deleteMany({ userId: { $in: ids } });
+        }
+      } catch {
+        // Blocking still takes effect through verifyJWT even if session cleanup fails.
+      }
+    }
+
     return toSafeUser(doc);
   },
 
@@ -234,7 +257,7 @@ async setAvatar(userId: string, imageUrl: string): Promise<SafeUserProfile> {
 
   async searchActiveDonors(opts: { bloodGroup?: string; district?: string; upazila?: string }) {
     const collection = getUserCollection();
-    const filter: Record<string, unknown> = { status: "active" };
+    const filter: Record<string, unknown> = { status: "active", role: "donor" };
     if (opts.bloodGroup) filter.bloodGroup = opts.bloodGroup;
     if (opts.district) filter.district = opts.district;
     if (opts.upazila) filter.upazila = opts.upazila;
