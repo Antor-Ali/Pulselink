@@ -1,4 +1,3 @@
-import { AppError } from "../../utils/AppError";
 import { ContactModel } from "./contact.model";
 import type { CreateContactInput } from "./contact.validation";
 

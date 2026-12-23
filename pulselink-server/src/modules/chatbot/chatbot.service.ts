@@ -96,7 +96,11 @@ export const chatbotService = {
             choices?: Array<{ message?: { content?: string } }>;
           };
           const aiAnswer = payload.choices?.[0]?.message?.content?.trim();
-          if (aiAnswer) return aiAnswer;
+          if (aiAnswer) {
+            return aiAnswer.toLowerCase().includes("healthcare professional")
+              ? aiAnswer
+              : `${aiAnswer} ${DISCLAIMER}`;
+          }
         }
       } catch {
         // Fall through to the reliable knowledge base.
