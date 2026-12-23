@@ -26,7 +26,7 @@ import { StatusBadge } from "@/components/donation-request/StatusBadge";
 import { getPublicDonationRequests } from "@/services/donation-request.service";
 import { submitContact } from "@/services/contact.service";
 import { useSession } from "@/lib/auth-client";
-import type { DonationRequest } from "@/types/donation-request";
+import type { PublicDonationRequest } from "@/types/donation-request";
 
 const fade = {
   hidden: { opacity: 0, y: 24 },
@@ -91,14 +91,13 @@ export default function HomePage() {
   const reduced = useReducedMotion();
   const { data: session } = useSession();
   const loggedIn = Boolean(session?.user);
-  const [requests, setRequests] = useState<DonationRequest[]>([]);
+  const [requests, setRequests] = useState<PublicDonationRequest[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(true);
   const [form, setForm] = useState({ name: "", email: "", subject: "", message: "" });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    setLoadingRequests(true);
     getPublicDonationRequests()
       .then((response) => {
         if (mounted) setRequests(response.data.items.slice(0, 3));
@@ -179,7 +178,7 @@ export default function HomePage() {
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-primary/20 bg-white px-6 py-3.5 text-sm font-semibold text-primary transition hover:bg-secondary"
                 >
                   <Search className="h-4 w-4" />
-                  Search donors
+                  Search Donors
                 </Link>
               </div>
               <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-muted-foreground">
