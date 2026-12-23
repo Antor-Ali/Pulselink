@@ -21,6 +21,19 @@ export type DonationRequest = {
   updatedAt?: string;
 };
 
+export type PublicDonationRequest = {
+  id: string;
+  recipientName: string;
+  recipientDistrict: string;
+  recipientUpazila: string;
+  hospitalName: string;
+  bloodGroup: DonationRequest["bloodGroup"];
+  donationDate: string;
+  donationTime: string;
+  donationStatus: DonationStatus;
+  createdAt?: string;
+};
+
 export type CreateDonationRequestPayload = {
   recipientName: string;
   recipientDistrict: string;

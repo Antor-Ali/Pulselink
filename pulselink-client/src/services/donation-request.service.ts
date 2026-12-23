@@ -3,6 +3,7 @@ import type {
   CreateDonationRequestPayload,
   DonationRequest,
   DonationStatus,
+  PublicDonationRequest,
   UpdateDonationRequestPayload,
 } from "@/types/donation-request";
 
@@ -53,11 +54,11 @@ export async function updateDonationRequestStatus(id: string, status: DonationSt
 }
 
 export async function getRecentDonationRequests() {
-  return apiFetch<ApiEnvelope<{ items: DonationRequest[] }>>("/api/donation-requests/recent", { method: "GET" });
+  return apiFetch<ApiEnvelope<{ items: PublicDonationRequest[] }>>("/api/donation-requests/recent", { method: "GET" });
 }
 
 export async function getPublicDonationRequests() {
-  return apiFetch<ApiEnvelope<{ items: DonationRequest[] }>>("/api/donation-requests/public", { method: "GET" });
+  return apiFetch<ApiEnvelope<{ items: PublicDonationRequest[] }>>("/api/donation-requests/public", { method: "GET" });
 }
 
 export async function getAllDonationRequests(params: { page?: number; limit?: number; status?: DonationStatus | "all" } = {}) {
