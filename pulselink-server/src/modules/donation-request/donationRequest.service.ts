@@ -65,6 +65,24 @@ const toPublic = (doc: DonationRequestLike) => {
   };
 };
 
+// Public endpoints only expose the fields needed by the public cards/pages.
+// Requester email, full address, messages, and donor details stay private.
+const toPublicSummary = (doc: DonationRequestLike) => {
+  const obj = typeof doc.toObject === "function" ? doc.toObject() : doc;
+  return {
+    id: String(obj._id),
+    recipientName: obj.recipientName,
+    recipientDistrict: obj.recipientDistrict,
+    recipientUpazila: obj.recipientUpazila,
+    hospitalName: obj.hospitalName,
+    bloodGroup: obj.bloodGroup,
+    donationDate: obj.donationDate,
+    donationTime: obj.donationTime,
+    donationStatus: obj.donationStatus,
+    createdAt: obj.createdAt,
+  };
+};
+
 const assertObjectId = (id: string, label = "Donation request") => {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(400, `Invalid ${label.toLowerCase()} id.`);
@@ -160,20 +178,20 @@ async getById(id: string) {
     };
   },
 
-async getRecent(limit = 6) {
+  async getRecent(limit = 6) {
     const items = await DonationRequestModel.find({ donationStatus: "pending" })
       .sort({ createdAt: -1 })
       .limit(limit)
       .exec();
-    return items.map((d) => toPublic(d as unknown as DonationRequestLike));
+    return items.map((d) => toPublicSummary(d as unknown as DonationRequestLike));
   },
 
-  async getPublicPending(limit = 30) {
+  async getPublicPending(limit = 100) {
     const items = await DonationRequestModel.find({ donationStatus: "pending" })
       .sort({ createdAt: -1 })
       .limit(limit)
       .exec();
-    return items.map((d) => toPublic(d as unknown as DonationRequestLike));
+    return items.map((d) => toPublicSummary(d as unknown as DonationRequestLike));
   },
 
   async updateOwn(id: string, userId: string, payload: UpdateDonationRequestInput) {
@@ -300,11 +318,26 @@ async updateStatus(id: string, actorUserId: string, nextStatus: DonationStatus) 
       const actorName = typeof actor.name === "string" ? actor.name : "";
       const actorEmail = typeof actor.email === "string" ? actor.email : "";
       if (!actorName || !actorEmail) throw new AppError(400, "Your profile is missing name or email.");
-      doc.donationStatus = "inprogress";
-      doc.donorName = actorName;
-      doc.donorEmail = actorEmail;
-      await doc.save();
-      return toPublic(doc as unknown as DonationRequestLike);
+      // Atomic transition so two donors cannot accept the same pending request.
+      const accepted = await DonationRequestModel.findOneAndUpdate(
+        {
+          _id: doc._id,
+          donationStatus: "pending",
+          $or: [{ donorEmail: { $exists: false } }, { donorEmail: null }, { donorEmail: "" }],
+        },
+        {
+          $set: {
+            donationStatus: "inprogress",
+            donorName: actorName,
+            donorEmail: actorEmail,
+          },
+        },
+        { new: true },
+      );
+      if (!accepted) {
+        throw new AppError(409, "This request has already been accepted or is no longer pending.");
+      }
+      return toPublic(accepted as unknown as DonationRequestLike);
     }
 
     if (nextStatus === "done" || nextStatus === "canceled") {
@@ -315,9 +348,15 @@ async updateStatus(id: string, actorUserId: string, nextStatus: DonationStatus) 
       if (!canManage) {
         throw new AppError(403, "Only the requester, a volunteer, or an administrator can update this request.");
       }
-      doc.donationStatus = nextStatus;
-      await doc.save();
-      return toPublic(doc as unknown as DonationRequestLike);
+      const updated = await DonationRequestModel.findOneAndUpdate(
+        { _id: doc._id, donationStatus: "inprogress" },
+        { $set: { donationStatus: nextStatus } },
+        { new: true },
+      );
+      if (!updated) {
+        throw new AppError(409, "This request is no longer in progress.");
+      }
+      return toPublic(updated as unknown as DonationRequestLike);
     }
 
     throw new AppError(400, "Invalid status transition.");

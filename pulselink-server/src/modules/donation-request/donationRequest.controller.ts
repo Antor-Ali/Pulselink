@@ -124,7 +124,7 @@ export const getRecentDonationRequests = catchAsync(async (_req: Request, res: R
 });
 
 export const getPublicDonationRequests = catchAsync(async (_req: Request, res: Response) => {
-  const items = await donationRequestService.getPublicPending(30);
+  const items = await donationRequestService.getPublicPending(100);
   sendResponse(res, {
     statusCode: 200,
     success: true,
